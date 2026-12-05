@@ -1,0 +1,460 @@
+/// Pure CommonMark + GFM inline Markdown parser (`markdown.inline`).
+
+use std.option.{Option, Some, None}
+use std.list.listRev
+use std.bytes.{Bytes, bytesNew, bytesLen, bytesPushByte, bytesPushStr, bytesToString}
+use std.str.strTrim
+use markdown.ast.{
+    Inline, Text, Code, Emphasis, Strong, Strike, Link, Image, SoftBreak, HardBreak,
+    Options, defaultOptions
+}
+use markdown.scan.{
+    isAsciiWordByte, isSpaceOrTab, isEscapablePunct, isAllSpaces, skipBacktickRun, isWebUrl
+}
+
+/// Fast O(n) pre-check indicating whether `s` may contain inline Markdown syntax or line breaks.
+pub verified def hasInlineSyntax(s: String): Bool = {
+    let n = strLen(s);
+    let i = cell 0;
+    let found = cell false;
+    while (@i < n && !(@found))
+        invariant 0 <= @i && @i <= n
+        decreases n - @i
+    {
+        let b = strByteAt(s, @i);
+        if (b == 96 || b == 91 || b == 33 || b == 42 || b == 95 || b == 126 || b == 92 || b == 60 || b == 10) {
+            found <- true;
+            i <- n
+        } else {
+            i <- @i + 1
+        }
+    };
+    @found
+}
+
+/// Scan optional quoted link/image title (`"..."` or `'...'`) followed by closing `')'`.
+/// Returns `Some((titleOpt, closeParenIdx))` on success.
+def scanOptionalTitleClose(raw: String, n: Int, startPos: Int): Option (Option String, Int) = {
+    let k = cell startPos;
+    while (@k < n && isSpaceOrTab(strByteAt(raw, @k))) { k <- @k + 1 };
+    if (@k < n && strByteAt(raw, @k) == 41) {
+        Some((None, @k))
+    } else if (@k < n && (strByteAt(raw, @k) == 34 || strByteAt(raw, @k) == 39)) {
+        let q = strByteAt(raw, @k);
+        k <- @k + 1;
+        let tBuf = bytesNew();
+        let closed = cell false;
+        while (@k < n && !(@closed)) {
+            let kb = strByteAt(raw, @k);
+            if (kb == 10) {
+                k <- n
+            } else if (kb == 92 && @k + 1 < n) {
+                let _ = bytesPushByte(tBuf, strByteAt(raw, @k + 1));
+                k <- @k + 2
+            } else if (kb == q) {
+                closed <- true;
+                k <- @k + 1
+            } else {
+                let _ = bytesPushByte(tBuf, kb);
+                k <- @k + 1
+            }
+        };
+        if (@closed) {
+            while (@k < n && isSpaceOrTab(strByteAt(raw, @k))) { k <- @k + 1 };
+            if (@k < n && strByteAt(raw, @k) == 41) {
+                Some((Some(bytesToString(tBuf)), @k))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// Parse `(url "optional title")` starting at `openParenIdx` (`'('`).
+/// Supports `<angle bracketed urls with spaces>` and balanced parentheses in bare URLs.
+/// Returns `Some((url, titleOpt, closeParenIdx))`.
+def parseLinkTarget(raw: String, n: Int, openParenIdx: Int): Option (String, Option String, Int) = {
+    let k = cell (openParenIdx + 1);
+    while (@k < n && isSpaceOrTab(strByteAt(raw, @k))) { k <- @k + 1 };
+    if (@k >= n || strByteAt(raw, @k) == 10 || strByteAt(raw, @k) == 41) {
+        None
+    } else if (strByteAt(raw, @k) == 60) {
+        let urlStart = @k + 1;
+        let j = cell urlStart;
+        let gt = cell (-1);
+        while (@j < n && @gt < 0) {
+            let jb = strByteAt(raw, @j);
+            if (jb == 62) { gt <- @j }
+            else if (jb == 10 || jb == 60) { j <- n }
+            else { j <- @j + 1 }
+        };
+        if (@gt > urlStart) {
+            let url = strTrim(strSlice(raw, urlStart, @gt));
+            if (strLen(url) == 0) None
+            else match scanOptionalTitleClose(raw, n, @gt + 1) {
+                Some((titleOpt, rp)) -> Some((url, titleOpt, rp)),
+                None -> None,
+            }
+        } else {
+            None
+        }
+    } else {
+        let urlStart = @k;
+        let j = cell urlStart;
+        let depth = cell 0;
+        let urlEnd = cell (-1);
+        let closeRes: Cell (Option (Option String, Int)) = cell None;
+        while (@j < n && @urlEnd < 0) {
+            let jb = strByteAt(raw, @j);
+            if (jb == 10) {
+                j <- n
+            } else if (jb == 40) {
+                depth <- @depth + 1;
+                j <- @j + 1
+            } else if (jb == 41) {
+                if (@depth > 0) {
+                    depth <- @depth - 1;
+                    j <- @j + 1
+                } else {
+                    urlEnd <- @j;
+                    closeRes <- Some((None, @j))
+                }
+            } else if (isSpaceOrTab(jb)) {
+                urlEnd <- @j;
+                closeRes <- scanOptionalTitleClose(raw, n, @j)
+            } else {
+                j <- @j + 1
+            }
+        };
+        if (@urlEnd > urlStart) {
+            let url = strTrim(strSlice(raw, urlStart, @urlEnd));
+            if (strLen(url) == 0) None
+            else match @closeRes {
+                Some((titleOpt, rp)) -> Some((url, titleOpt, rp)),
+                None -> None,
+            }
+        } else {
+            None
+        }
+    }
+}
+
+/// Find matching closing delimiter of length `delimLen` (`ch` repeated `delimLen` times) on the same line,
+/// skipping backslash escapes and inline backtick code spans.
+def findClosingDelim(raw: String, n: Int, from: Int, ch: Int, delimLen: Int, requireWordBoundary: Bool): Int = {
+    let j = cell from;
+    let close = cell (-1);
+    while (@j + delimLen <= n && @close < 0) {
+        let jb = strByteAt(raw, @j);
+        if (jb == 10) {
+            j <- n
+        } else if (jb == 92 && @j + 1 < n) {
+            j <- @j + 2
+        } else if (jb == 96) {
+            j <- skipBacktickRun(raw, n, @j)
+        } else if (jb == ch) {
+            let ok = cell true;
+            let d = cell 1;
+            while (@d < delimLen && @ok) {
+                if (strByteAt(raw, @j + @d) != ch) { ok <- false };
+                d <- @d + 1
+            };
+            let afterIdx = @j + delimLen;
+            let extraSame = afterIdx < n && strByteAt(raw, afterIdx) == ch;
+            let prevIsSpace = @j > from && isSpaceOrTab(strByteAt(raw, @j - 1));
+            let nextIsWord = requireWordBoundary && afterIdx < n && isAsciiWordByte(strByteAt(raw, afterIdx));
+            if (@ok && !extraSame && !prevIsSpace && !nextIsWord && @j > from) {
+                close <- @j
+            } else {
+                if (delimLen == 1 && @j + 1 < n && strByteAt(raw, @j + 1) == ch) {
+                    let runEnd = cell (@j + 1);
+                    while (@runEnd < n && strByteAt(raw, @runEnd) == ch) { runEnd <- @runEnd + 1 };
+                    j <- @runEnd
+                } else {
+                    j <- @j + 1
+                }
+            }
+        } else {
+            j <- @j + 1
+        }
+    };
+    @close
+}
+
+/// Find matching closing `']'` for bracketed link/image text starting at `openBracketIdx`.
+def findClosingBracket(raw: String, n: Int, openBracketIdx: Int): Int = {
+    let j = cell (openBracketIdx + 1);
+    let rb = cell (-1);
+    let depth = cell 0;
+    while (@j < n && @rb < 0) {
+        let jb = strByteAt(raw, @j);
+        if (jb == 10) {
+            j <- n
+        } else if (jb == 92 && @j + 1 < n) {
+            j <- @j + 2
+        } else if (jb == 96) {
+            j <- skipBacktickRun(raw, n, @j)
+        } else if (jb == 91) {
+            depth <- @depth + 1;
+            j <- @j + 1
+        } else if (jb == 93) {
+            if (@depth > 0) {
+                depth <- @depth - 1;
+                j <- @j + 1
+            } else {
+                rb <- @j
+            }
+        } else {
+            j <- @j + 1
+        }
+    };
+    @rb
+}
+
+def stripTrailingSpaces(s: String): (String, Int) = {
+    let n = strLen(s);
+    let end = cell n;
+    while (@end > 0 && strByteAt(s, @end - 1) == 32) {
+        end <- @end - 1
+    };
+    (strSlice(s, 0, @end), n - @end)
+}
+
+def parseInlineRec(raw: String, opts: Options, depth: Int): List Inline = {
+    let n = strLen(raw);
+    if (n == 0) {
+        Nil
+    } else if (!hasInlineSyntax(raw)) {
+        [Text(raw)]
+    } else {
+        let rev: Cell (List Inline) = cell Nil;
+        let plainBuf: Cell Bytes = cell bytesNew();
+
+        let flushText = () -> {
+            if (bytesLen(@plainBuf) > 0) {
+                let s = bytesToString(@plainBuf);
+                rev <- Cons(Text(s), @rev);
+                plainBuf <- bytesNew()
+            }
+        };
+
+        let pushByte = (b: Int) -> {
+            let _ = bytesPushByte(@plainBuf, b);
+            ()
+        };
+
+        let i = cell 0;
+        while (@i < n) {
+            let b = strByteAt(raw, @i);
+            if (b == 10) {
+                // SoftBreak or HardBreak (2+ trailing spaces before `\n`)
+                if (bytesLen(@plainBuf) > 0) {
+                    let s = bytesToString(@plainBuf);
+                    plainBuf <- bytesNew();
+                    let (trimmed, trailingSpaces) = stripTrailingSpaces(s);
+                    if (strLen(trimmed) > 0) {
+                        rev <- Cons(Text(trimmed), @rev)
+                    };
+                    if (trailingSpaces >= 2) {
+                        rev <- Cons(HardBreak, @rev)
+                    } else {
+                        rev <- Cons(SoftBreak, @rev)
+                    }
+                } else {
+                    rev <- Cons(SoftBreak, @rev)
+                };
+                i <- @i + 1
+            } else if (b == 92 && @i + 1 < n && strByteAt(raw, @i + 1) == 10) {
+                // Backslash hard line break (`\\\n`)
+                flushText();
+                rev <- Cons(HardBreak, @rev);
+                i <- @i + 2
+            } else if (b == 92 && @i + 1 < n && isEscapablePunct(strByteAt(raw, @i + 1))) {
+                pushByte(strByteAt(raw, @i + 1));
+                i <- @i + 2
+            } else if (b == 96) {
+                let openEnd = cell (@i + 1);
+                while (@openEnd < n && strByteAt(raw, @openEnd) == 96) { openEnd <- @openEnd + 1 };
+                let ticks = @openEnd - @i;
+                let j = cell @openEnd;
+                let close = cell (-1);
+                while (@j < n && @close < 0) {
+                    let jb = strByteAt(raw, @j);
+                    if (jb == 10) {
+                        j <- n
+                    } else if (jb == 96) {
+                        let runEnd = cell (@j + 1);
+                        while (@runEnd < n && strByteAt(raw, @runEnd) == 96) { runEnd <- @runEnd + 1 };
+                        if (@runEnd - @j == ticks) { close <- @j } else { j <- @runEnd }
+                    } else {
+                        j <- @j + 1
+                    }
+                };
+                if (@close > @openEnd) {
+                    let codeRaw = strSlice(raw, @openEnd, @close);
+                    let cn = strLen(codeRaw);
+                    let codeTxt = if (cn >= 2 && strByteAt(codeRaw, 0) == 32 && strByteAt(codeRaw, cn - 1) == 32 && !isAllSpaces(codeRaw)) {
+                        strSlice(codeRaw, 1, cn - 1)
+                    } else {
+                        codeRaw
+                    };
+                    if (strLen(codeTxt) > 0) {
+                        flushText();
+                        rev <- Cons(Code(codeTxt), @rev);
+                        i <- @close + ticks
+                    } else {
+                        let _ = bytesPushStr(@plainBuf, strSlice(raw, @i, @openEnd));
+                        i <- @openEnd
+                    }
+                } else {
+                    let _ = bytesPushStr(@plainBuf, strSlice(raw, @i, @openEnd));
+                    i <- @openEnd
+                }
+            } else if (opts.strikethrough && depth < 16 && b == 126 && @i + 1 < n && strByteAt(raw, @i + 1) == 126 && @i + 2 < n && !isSpaceOrTab(strByteAt(raw, @i + 2))) {
+                let close = findClosingDelim(raw, n, @i + 2, 126, 2, false);
+                if (close > @i + 2) {
+                    flushText();
+                    let inner = parseInlineRec(strSlice(raw, @i + 2, close), opts, depth + 1);
+                    rev <- Cons(Strike(inner), @rev);
+                    i <- close + 2
+                } else {
+                    pushByte(b);
+                    i <- @i + 1
+                }
+            } else if (depth < 16 && (b == 42 || b == 95) && @i + 2 < n && strByteAt(raw, @i + 1) == b && strByteAt(raw, @i + 2) == b && @i + 3 < n && !isSpaceOrTab(strByteAt(raw, @i + 3))) {
+                let prevWord = b == 95 && @i > 0 && isAsciiWordByte(strByteAt(raw, @i - 1));
+                if (!prevWord) {
+                    let close = findClosingDelim(raw, n, @i + 3, b, 3, b == 95);
+                    if (close > @i + 3) {
+                        flushText();
+                        let inner = parseInlineRec(strSlice(raw, @i + 3, close), opts, depth + 1);
+                        rev <- Cons(Strong([Emphasis(inner)]), @rev);
+                        i <- close + 3
+                    } else {
+                        pushByte(b);
+                        i <- @i + 1
+                    }
+                } else {
+                    pushByte(b);
+                    i <- @i + 1
+                }
+            } else if (depth < 16 && (b == 42 || b == 95) && @i + 1 < n && strByteAt(raw, @i + 1) == b && @i + 2 < n && !isSpaceOrTab(strByteAt(raw, @i + 2))) {
+                let prevWord = b == 95 && @i > 0 && isAsciiWordByte(strByteAt(raw, @i - 1));
+                if (!prevWord) {
+                    let close = findClosingDelim(raw, n, @i + 2, b, 2, b == 95);
+                    if (close > @i + 2) {
+                        flushText();
+                        let inner = parseInlineRec(strSlice(raw, @i + 2, close), opts, depth + 1);
+                        rev <- Cons(Strong(inner), @rev);
+                        i <- close + 2
+                    } else {
+                        pushByte(b);
+                        i <- @i + 1
+                    }
+                } else {
+                    pushByte(b);
+                    i <- @i + 1
+                }
+            } else if (depth < 16 && (b == 42 || b == 95) && @i + 1 < n && strByteAt(raw, @i + 1) != b && !isSpaceOrTab(strByteAt(raw, @i + 1)) && strByteAt(raw, @i + 1) != 10) {
+                let prevWord = b == 95 && @i > 0 && isAsciiWordByte(strByteAt(raw, @i - 1));
+                if (!prevWord) {
+                    let close = findClosingDelim(raw, n, @i + 1, b, 1, b == 95);
+                    if (close > @i + 1) {
+                        flushText();
+                        let inner = parseInlineRec(strSlice(raw, @i + 1, close), opts, depth + 1);
+                        rev <- Cons(Emphasis(inner), @rev);
+                        i <- close + 1
+                    } else {
+                        pushByte(b);
+                        i <- @i + 1
+                    }
+                } else {
+                    pushByte(b);
+                    i <- @i + 1
+                }
+            } else if (b == 60) {
+                // Autolink `<https://...>`, `<http://...>`, `<mailto:...>`
+                let j = cell (@i + 1);
+                let gt = cell (-1);
+                while (@j < n && @gt < 0) {
+                    let jb = strByteAt(raw, @j);
+                    if (jb == 62) { gt <- @j }
+                    else if (jb == 10 || jb == 32 || jb == 9 || jb == 60) { j <- n }
+                    else { j <- @j + 1 }
+                };
+                if (@gt > @i + 1) {
+                    let inner = strSlice(raw, @i + 1, @gt);
+                    if (isWebUrl(inner)) {
+                        flushText();
+                        rev <- Cons(Link { label: [Text(inner)], url: inner, title: None }, @rev);
+                        i <- @gt + 1
+                    } else {
+                        pushByte(b);
+                        i <- @i + 1
+                    }
+                } else {
+                    pushByte(b);
+                    i <- @i + 1
+                }
+            } else if (b == 33 && @i + 1 < n && strByteAt(raw, @i + 1) == 91) {
+                // Inline image `![alt](url "title")`
+                let rb = findClosingBracket(raw, n, @i + 1);
+                if (rb >= @i + 2 && rb + 1 < n && strByteAt(raw, rb + 1) == 40) {
+                    match parseLinkTarget(raw, n, rb + 1) {
+                        Some((url, titleOpt, rp)) -> {
+                            let alt = strSlice(raw, @i + 2, rb);
+                            flushText();
+                            rev <- Cons(Image { alt: alt, url: url, title: titleOpt }, @rev);
+                            i <- rp + 1
+                        },
+                        None -> {
+                            pushByte(b);
+                            i <- @i + 1
+                        },
+                    }
+                } else {
+                    pushByte(b);
+                    i <- @i + 1
+                }
+            } else if (depth < 16 && b == 91) {
+                // Inline link `[label](url "title")`
+                let rb = findClosingBracket(raw, n, @i);
+                if (rb > @i + 1 && rb + 1 < n && strByteAt(raw, rb + 1) == 40) {
+                    match parseLinkTarget(raw, n, rb + 1) {
+                        Some((url, titleOpt, rp)) -> {
+                            let rawLabel = strSlice(raw, @i + 1, rb);
+                            let labelInlines = parseInlineRec(rawLabel, opts, depth + 1);
+                            flushText();
+                            rev <- Cons(Link { label: labelInlines, url: url, title: titleOpt }, @rev);
+                            i <- rp + 1
+                        },
+                        None -> {
+                            pushByte(b);
+                            i <- @i + 1
+                        },
+                    }
+                } else {
+                    pushByte(b);
+                    i <- @i + 1
+                }
+            } else {
+                pushByte(b);
+                i <- @i + 1
+            }
+        };
+        flushText();
+        listRev(@rev)
+    }
+}
+
+/// Parse inline Markdown with explicit `Options`.
+pub def parseInlineWith(raw: String, opts: Options): List Inline =
+    parseInlineRec(raw, opts, 0)
+
+/// Parse inline Markdown with `defaultOptions()` (CommonMark + GFM strikethrough).
+pub def parseInline(raw: String): List Inline =
+    parseInlineWith(raw, defaultOptions())

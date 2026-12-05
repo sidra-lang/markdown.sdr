@@ -1,0 +1,43 @@
+/// Pure-Sidra, zero-dependency CommonMark + GFM Markdown parser and AST (`markdown`).
+///
+/// Submodules:
+/// - `markdown.ast`: `Document`, `Block`, `Inline`, `Align`, `CalloutKind`, `ListItem`, `Options`
+/// - `markdown.inline`: `parseInline`, `parseInlineWith`, `hasInlineSyntax`
+/// - `markdown.block`: `parse`, `parseWith`, `parseBlocks`, `parseBlocksWith`
+/// - `markdown.text`: `plainText`, `inlinesPlainText`, `extractHeadings`, `extractLinks`, `walkBlocks`, `walkInlines`, `mapBlocks`, `mapInlines`
+/// - `markdown.scan`: Verified low-level scanners and URL helpers (`isSafeUrl`, `isWebUrl`)
+
+pub use markdown.ast.{
+    Align, AlignLeft, AlignCenter, AlignRight,
+    CalloutKind, CalloutNote, CalloutTip, CalloutImportant, CalloutWarning, CalloutCaution,
+    calloutDefaultTitle,
+    Inline, Text, Code, Emphasis, Strong, Strike, Link, Image, SoftBreak, HardBreak,
+    ListItem, Block, Heading, Paragraph, Rule, Quote, Callout, ListBlock, Table, CodeBlock, Custom,
+    Document, HeadingEntry, LinkEntry,
+    Options, clampMaxDepth, defaultOptions, commonMarkOptions,
+    withTables, withStrikethrough, withTaskLists, withCallouts, withDisplayMath, withMaxDepth, withCustomFence
+}
+pub use markdown.scan.{isSafeUrl, isWebUrl}
+pub use markdown.inline.{hasInlineSyntax, parseInlineWith}
+pub use markdown.block.parseBlocksWith
+pub use markdown.text.{
+    inlinesPlainText, blockPlainText, blocksPlainText, plainText,
+    walkInlines, walkBlocks, mapInlines, mapBlocks,
+    extractHeadings, extractLinks
+}
+
+/// Parse `src` into a `Document` using `defaultOptions()` (CommonMark + GFM).
+pub def parse(src: String): Document =
+    Document { blocks: parseBlocksWith(src, defaultOptions()) }
+
+/// Parse `src` into a `Document` using explicit `Options`.
+pub def parseWith(src: String, opts: Options): Document =
+    Document { blocks: parseBlocksWith(src, opts) }
+
+/// Parse `src` into top-level `Block` nodes using `defaultOptions()`.
+pub def parseBlocks(src: String): List Block =
+    parseBlocksWith(src, defaultOptions())
+
+/// Parse inline Markdown using `defaultOptions()` (CommonMark + GFM strikethrough).
+pub def parseInline(src: String): List Inline =
+    parseInlineWith(src, defaultOptions())

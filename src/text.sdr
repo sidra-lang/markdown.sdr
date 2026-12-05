@@ -1,0 +1,247 @@
+/// Plain-text extraction, AST traversal, and structural transforms (`markdown.text`).
+
+use std.list.{listRev, listMap}
+use std.bytes.{Bytes, bytesNew, bytesPushStr, bytesToString}
+use std.str.{strTrim, strJoin}
+use markdown.ast.{
+    Inline, Text, Code, Emphasis, Strong, Strike, Link, Image, SoftBreak, HardBreak,
+    ListItem, Block, Heading, Paragraph, Rule, Quote, Callout, ListBlock, Table, CodeBlock, Custom,
+    Document, HeadingEntry, LinkEntry
+}
+
+def appendInlinesPlain(inlines: List Inline, buf: Bytes): Void = {
+    let cur = cell inlines;
+    while (match @cur { Nil -> false, _ -> true }) {
+        match @cur {
+            Cons(node, rest) -> {
+                cur <- rest;
+                match node {
+                    Text(s) -> { let _ = bytesPushStr(buf, s); () },
+                    Code(c) -> { let _ = bytesPushStr(buf, c); () },
+                    Emphasis(xs) -> appendInlinesPlain(xs, buf),
+                    Strong(xs) -> appendInlinesPlain(xs, buf),
+                    Strike(xs) -> appendInlinesPlain(xs, buf),
+                    Link { label, url: _, title: _ } -> appendInlinesPlain(label, buf),
+                    Image { alt, url: _, title: _ } -> { let _ = bytesPushStr(buf, alt); () },
+                    SoftBreak -> { let _ = bytesPushStr(buf, "\n"); () },
+                    HardBreak -> { let _ = bytesPushStr(buf, "\n"); () },
+                }
+            },
+            Nil -> (),
+        }
+    }
+}
+
+/// Render a list of `Inline` nodes to plain text (stripping formatting markers, keeping link labels and image alt text).
+pub def inlinesPlainText(inlines: List Inline): String = {
+    let buf = bytesNew();
+    appendInlinesPlain(inlines, buf);
+    bytesToString(buf)
+}
+
+/// Extract readable plain text from a single `Block`.
+pub def blockPlainText(blk: Block): String = match blk {
+    Heading { level: _, inlines } -> inlinesPlainText(inlines),
+    Paragraph(inlines) -> inlinesPlainText(inlines),
+    Rule -> "",
+    Quote(inner) -> blocksPlainText(inner),
+    Callout { kind: _, title, blocks } -> {
+        let body = blocksPlainText(blocks);
+        if (strLen(body) == 0) title else title + "\n" + body
+    },
+    ListBlock { ordered: _, start: _, items } -> {
+        let partsRev: Cell (List String) = cell Nil;
+        let cur = cell items;
+        while (match @cur { Nil -> false, _ -> true }) {
+            match @cur {
+                Cons(it, r) -> {
+                    cur <- r;
+                    let txt = blocksPlainText(it.blocks);
+                    if (strLen(txt) > 0) { partsRev <- Cons(txt, @partsRev) }
+                },
+                Nil -> (),
+            }
+        };
+        strJoin(listRev(@partsRev), "\n")
+    },
+    Table { headers, aligns: _, rows } -> {
+        let linesRev: Cell (List String) = cell Nil;
+        let hLine = strJoin(listMap(headers, inlinesPlainText), " | ");
+        if (strLen(strTrim(hLine)) > 0) { linesRev <- Cons(hLine, @linesRev) };
+        let rc = cell rows;
+        while (match @rc { Nil -> false, _ -> true }) {
+            match @rc {
+                Cons(rowCells, rr) -> {
+                    rc <- rr;
+                    let rLine = strJoin(listMap(rowCells, inlinesPlainText), " | ");
+                    if (strLen(strTrim(rLine)) > 0) { linesRev <- Cons(rLine, @linesRev) }
+                },
+                Nil -> (),
+            }
+        };
+        strJoin(listRev(@linesRev), "\n")
+    },
+    CodeBlock { info: _, lang: _, code } -> code,
+    Custom { kind: _, payload } -> payload,
+}
+
+/// Extract readable plain text from a list of `Block` nodes, separated by blank lines.
+pub def blocksPlainText(blocks: List Block): String = {
+    let partsRev: Cell (List String) = cell Nil;
+    let cur = cell blocks;
+    while (match @cur { Nil -> false, _ -> true }) {
+        match @cur {
+            Cons(b, r) -> {
+                cur <- r;
+                let s = strTrim(blockPlainText(b));
+                if (strLen(s) > 0) { partsRev <- Cons(s, @partsRev) }
+            },
+            Nil -> (),
+        }
+    };
+    strJoin(listRev(@partsRev), "\n\n")
+}
+
+/// Extract readable plain text from an entire `Document`.
+pub def plainText(doc: Document): String =
+    blocksPlainText(doc.blocks)
+
+/// Pre-order recursive traversal over a list of `Inline` nodes.
+pub def walkInlines(inlines: List Inline, visit: Inline -> Void): Void = {
+    let cur = cell inlines;
+    while (match @cur { Nil -> false, _ -> true }) {
+        match @cur {
+            Cons(node, rest) -> {
+                cur <- rest;
+                visit(node);
+                match node {
+                    Emphasis(xs) -> walkInlines(xs, visit),
+                    Strong(xs) -> walkInlines(xs, visit),
+                    Strike(xs) -> walkInlines(xs, visit),
+                    Link { label, url: _, title: _ } -> walkInlines(label, visit),
+                    _ -> (),
+                }
+            },
+            Nil -> (),
+        }
+    }
+}
+
+/// Pre-order recursive traversal over a list of `Block` nodes (entering `Quote`, `Callout`, and `ListBlock` items).
+pub def walkBlocks(blocks: List Block, visit: Block -> Void): Void = {
+    let cur = cell blocks;
+    while (match @cur { Nil -> false, _ -> true }) {
+        match @cur {
+            Cons(blk, rest) -> {
+                cur <- rest;
+                visit(blk);
+                match blk {
+                    Quote(inner) -> walkBlocks(inner, visit),
+                    Callout { kind: _, title: _, blocks: inner } -> walkBlocks(inner, visit),
+                    ListBlock { ordered: _, start: _, items } -> {
+                        let ic = cell items;
+                        while (match @ic { Nil -> false, _ -> true }) {
+                            match @ic {
+                                Cons(it, ir) -> {
+                                    ic <- ir;
+                                    walkBlocks(it.blocks, visit)
+                                },
+                                Nil -> (),
+                            }
+                        }
+                    },
+                    _ -> (),
+                }
+            },
+            Nil -> (),
+        }
+    }
+}
+
+/// Bottom-up structural transformation over a list of `Inline` nodes.
+pub def mapInlines(inlines: List Inline, f: Inline -> Inline): List Inline =
+    listMap(inlines, (node: Inline) -> {
+        let mapped = match node {
+            Emphasis(xs) -> Emphasis(mapInlines(xs, f)),
+            Strong(xs) -> Strong(mapInlines(xs, f)),
+            Strike(xs) -> Strike(mapInlines(xs, f)),
+            Link { label, url, title } -> Link { label: mapInlines(label, f), url: url, title: title },
+            other -> other,
+        };
+        f(mapped)
+    })
+
+/// Bottom-up structural transformation over a list of `Block` nodes.
+pub def mapBlocks(blocks: List Block, f: Block -> Block): List Block =
+    listMap(blocks, (blk: Block) -> {
+        let mapped = match blk {
+            Quote(inner) -> Quote(mapBlocks(inner, f)),
+            Callout { kind, title, blocks: inner } ->
+                Callout { kind: kind, title: title, blocks: mapBlocks(inner, f) },
+            ListBlock { ordered, start, items } ->
+                ListBlock {
+                    ordered: ordered,
+                    start: start,
+                    items: listMap(items, (it: ListItem) -> ListItem {
+                        checked: it.checked,
+                        blocks: mapBlocks(it.blocks, f),
+                    }),
+                },
+            other -> other,
+        };
+        f(mapped)
+    })
+
+/// Extract all headings in document order for tables of contents or outlines.
+pub def extractHeadings(doc: Document): List HeadingEntry = {
+    let rev: Cell (List HeadingEntry) = cell Nil;
+    walkBlocks(doc.blocks, (blk: Block) -> match blk {
+        Heading { level, inlines } ->
+            rev <- Cons(HeadingEntry { level: level, text: inlinesPlainText(inlines) }, @rev),
+        _ -> (),
+    });
+    listRev(@rev)
+}
+
+def collectLinksFromInlines(inlines: List Inline, rev: Cell (List LinkEntry)): Void =
+    walkInlines(inlines, (node: Inline) -> match node {
+        Link { label, url, title } ->
+            rev <- Cons(LinkEntry { text: inlinesPlainText(label), url: url, title: title }, @rev),
+        _ -> (),
+    })
+
+/// Extract all hyperlinks in document order across headings, paragraphs, lists, quotes, callouts, and tables.
+pub def extractLinks(doc: Document): List LinkEntry = {
+    let rev: Cell (List LinkEntry) = cell Nil;
+    walkBlocks(doc.blocks, (blk: Block) -> match blk {
+        Heading { level: _, inlines } -> collectLinksFromInlines(inlines, rev),
+        Paragraph(inlines) -> collectLinksFromInlines(inlines, rev),
+        Table { headers, aligns: _, rows } -> {
+            let hc = cell headers;
+            while (match @hc { Nil -> false, _ -> true }) {
+                match @hc {
+                    Cons(h, hr) -> { hc <- hr; collectLinksFromInlines(h, rev) },
+                    Nil -> (),
+                }
+            };
+            let rc = cell rows;
+            while (match @rc { Nil -> false, _ -> true }) {
+                match @rc {
+                    Cons(rowCells, rr) -> {
+                        rc <- rr;
+                        let cc = cell rowCells;
+                        while (match @cc { Nil -> false, _ -> true }) {
+                            match @cc {
+                                Cons(c, cr) -> { cc <- cr; collectLinksFromInlines(c, rev) },
+                                Nil -> (),
+                            }
+                        }
+                    },
+                    Nil -> (),
+                }
+            }
+        },
+        _ -> (),
+    });
+    listRev(@rev)
+}

@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  test:
+    name: Test (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux-x86_64
+            os: ubuntu-24.04
+          - label: darwin-arm64
+            os: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Clang & Z3 toolchain (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/azure*.list
+          sudo apt-get update
+          sudo apt-get install -y clang lld xz-utils curl ca-certificates z3
+          command -v z3
+          z3 --version
+
+      - name: Install LLVM & Z3 toolchain (macOS)
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          brew list llvm >/dev/null 2>&1 || brew install llvm
+          brew list z3 >/dev/null 2>&1 || brew install z3
+          command -v xz >/dev/null 2>&1 || brew install xz
+
+      - name: Resolve Sidra compiler commit
+        id: sidra-rev
+        run: |
+          SHA="$(git ls-remote https://github.com/sidra-lang/sidra.sdr.git refs/heads/main | awk '{print $1}')"
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Sidra toolchain
+        id: cache-sidra
+        uses: actions/cache@v4
+        with:
+          path: ~/.sidra
+          key: sidra-markdown-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sidra-rev.outputs.sha }}
+
+      - name: Build Sidra toolchain (on cache miss)
+        if: steps.cache-sidra.outputs.cache-hit != 'true'
+        run: |
+          if [ -d /opt/homebrew/opt/llvm/bin ]; then
+            export PATH="/opt/homebrew/opt/llvm/bin:$PATH"
+          fi
+          SRC="$(mktemp -d)"
+          git -C "$SRC" init
+          git -C "$SRC" remote add origin https://github.com/sidra-lang/sidra.sdr.git
+          git -C "$SRC" fetch --depth 1 origin "${{ steps.sidra-rev.outputs.sha }}"
+          git -C "$SRC" checkout --detach FETCH_HEAD
+          make -C "$SRC" runtime stage1 stage2
+          mkdir -p "$HOME/.sidra/bin" "$HOME/.sidra/lib"
+          cp "$SRC/build/sidra2" "$HOME/.sidra/bin/sidra"
+          cp "$SRC/build/libsidra_runtime.a" "$HOME/.sidra/lib/libsidra_runtime.a"
+          rm -rf "$SRC"
+
+      - name: Add Sidra & LLVM to PATH
+        run: |
+          echo "$HOME/.sidra/bin" >> "$GITHUB_PATH"
+          if [ -d /opt/homebrew/opt/llvm/bin ]; then
+            echo "/opt/homebrew/opt/llvm/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Typecheck, static verify, docs, full test suite & WasmGC smoke build
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
+        run: |
+          sidra check
+          sidra verify
+          sidra doc markdown >/dev/null
+          sidra test
+          sidra test --release
+          cat > /tmp/markdown_wasm_smoke.sdr << 'EOF'
+          use std.list.listLen
+          use markdown.{parse, extractHeadings}
+          pub extern "count_headings" def count_headings(): Int = {
+              let doc = parse("# One\n\nBody **text**.\n\n## Two\n\n- item");
+              listLen(extractHeadings(doc))
+          }
+          def main(): Void = ()
+          EOF
+          sidra --target wasm-gc --pkg markdown=src --src-root src /tmp/markdown_wasm_smoke.sdr -o /tmp/markdown_wasm_smoke.wasm
+          test -s /tmp/markdown_wasm_smoke.wasm
+          test -s /tmp/markdown_wasm_smoke.mjs
+          if command -v node >/dev/null 2>&1; then
+            node --input-type=module -e '
+              import { count_headings } from "/tmp/markdown_wasm_smoke.mjs";
+              const res = count_headings();
+              if (res !== 2n) throw new Error("expected 2n, got " + res);
+              console.log("wasm-gc smoke count_headings() =", res);
+            '
+          fi
+          rm -f /tmp/markdown_wasm_smoke.sdr /tmp/markdown_wasm_smoke.wasm /tmp/markdown_wasm_smoke.mjs /tmp/markdown_wasm_smoke.d.ts

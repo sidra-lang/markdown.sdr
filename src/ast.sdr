@@ -1,0 +1,259 @@
+/// Core Markdown AST algebraic data types and parser options (`markdown.ast`).
+
+use std.option.{Option, Some, None}
+
+/// Table column alignment parsed from a GFM separator row (`:---`, `:---:`, `---:`).
+pub data Align : Eq {
+    AlignLeft,
+    AlignCenter,
+    AlignRight,
+}
+
+/// GitHub-style callout variant (`> [!NOTE]`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`).
+pub data CalloutKind : Eq {
+    CalloutNote,
+    CalloutTip,
+    CalloutImportant,
+    CalloutWarning,
+    CalloutCaution,
+}
+
+/// Return the standard display title for a `CalloutKind`.
+pub verified def calloutDefaultTitle(kind: CalloutKind): String = match kind {
+    CalloutNote -> "Note",
+    CalloutTip -> "Tip",
+    CalloutImportant -> "Important",
+    CalloutWarning -> "Warning",
+    CalloutCaution -> "Caution",
+}
+
+/// Inline Markdown AST node.
+pub data Inline : Eq {
+    /// Literal text run with backslash escapes resolved.
+    Text(String),
+    /// Inline code span (`` `code` `` or multi-backtick `` `` `code` `` ``).
+    Code(String),
+    /// Emphasized inline content (`*...*` or `_..._`).
+    Emphasis(List Inline),
+    /// Strongly emphasized inline content (`**...**` or `__...__`).
+    Strong(List Inline),
+    /// Strikethrough inline content (`~~...~~`).
+    Strike(List Inline),
+    /// Hyperlink `[label](url "title")` or autolink `<https://...>`.
+    Link {
+        label: List Inline,
+        url: String,
+        title: Option String,
+    },
+    /// Inline image `![alt](url "title")`.
+    Image {
+        alt: String,
+        url: String,
+        title: Option String,
+    },
+    /// Soft line break within a paragraph (`\n`).
+    SoftBreak,
+    /// Explicit hard line break (`  \n` or `\\\n`).
+    HardBreak,
+}
+
+/// Single list item with optional GFM task-list checkbox and nested child blocks.
+pub data ListItem : Eq {
+    checked: Option Bool,
+    blocks: List Block,
+}
+
+/// Structured Markdown block AST node.
+pub data Block : Eq {
+    /// ATX heading (`#`..`######`, `level` in `1..=6`).
+    Heading {
+        level: Int,
+        inlines: List Inline,
+    },
+    /// Paragraph of parsed inline nodes.
+    Paragraph(List Inline),
+    /// Thematic break / horizontal rule (`---`, `***`, `___`).
+    Rule,
+    /// Block quote (`> ...`) containing nested child blocks.
+    Quote(List Block),
+    /// GitHub-style callout (`> [!NOTE]`, etc.) with resolved title and child blocks.
+    Callout {
+        kind: CalloutKind,
+        title: String,
+        blocks: List Block,
+    },
+    /// Unordered (`ordered = false`) or ordered (`ordered = true`, starting at `start`) list.
+    ListBlock {
+        ordered: Bool,
+        start: Int,
+        items: List ListItem,
+    },
+    /// GFM pipe table with column alignments and inline-parsed header and body cells.
+    Table {
+        headers: List (List Inline),
+        aligns: List Align,
+        rows: List (List (List Inline)),
+    },
+    /// Fenced code block (`` ``` `` or `~~~`), preserving both full trimmed `info` string and primary `lang` token.
+    CodeBlock {
+        info: String,
+        lang: String,
+        code: String,
+    },
+    /// Extension block emitted for opt-in display math (`$$...$$`) or custom fenced blocks.
+    Custom {
+        kind: String,
+        payload: String,
+    },
+}
+
+/// Top-level parsed Markdown document.
+pub data Document : Eq {
+    blocks: List Block,
+}
+
+/// Extracted heading entry for tables of contents and outlines.
+pub data HeadingEntry : Eq {
+    level: Int,
+    text: String,
+}
+
+/// Extracted hyperlink entry from a Markdown document.
+pub data LinkEntry : Eq {
+    text: String,
+    url: String,
+    title: Option String,
+}
+
+/// Parser configuration controlling CommonMark + GFM extensions and custom fenced blocks.
+pub data Options {
+    /// Enable GFM pipe tables (`| a | b |`). Default: `true`.
+    tables: Bool,
+    /// Enable GFM strikethrough (`~~text~~`). Default: `true`.
+    strikethrough: Bool,
+    /// Enable GFM task-list checkboxes (`- [ ]`, `- [x]`). Default: `true`.
+    taskLists: Bool,
+    /// Enable GitHub-style callouts (`> [!NOTE]`, etc.). Default: `true`.
+    callouts: Bool,
+    /// Enable `$$...$$` display math emitted as `Custom { kind: "math", payload }`.
+    /// Single `$` is never parsed as math so currency text like `$50` remains literal. Default: `false`.
+    displayMath: Bool,
+    /// Maximum nesting depth for recursive containers (`Quote`, `Callout`, `ListBlock`). Default: `8`.
+    maxDepth: Int,
+    /// Optional classifier mapping a lowercased fence language to a `Custom` block `kind`.
+    /// Return `None` to keep the block as a regular `CodeBlock`. Default: `(_) -> None`.
+    customFence: String -> Option String,
+}
+
+/// Clamp container nesting depth to at least `1`.
+pub verified def clampMaxDepth(depth: Int): Int
+    ensures r -> r >= 1
+=
+    if (depth < 1) 1 else depth
+
+/// Default CommonMark + GFM parser options (tables, strikethrough, task lists, and callouts enabled;
+/// display math disabled; no custom fence kinds; `maxDepth = 8`).
+pub def defaultOptions(): Options = Options {
+    tables: true,
+    strikethrough: true,
+    taskLists: true,
+    callouts: true,
+    displayMath: false,
+    maxDepth: 8,
+    customFence: (_: String) -> None,
+}
+
+/// Strict CommonMark preset (GFM tables, strikethrough, task lists, callouts, and display math disabled).
+pub def commonMarkOptions(): Options = Options {
+    tables: false,
+    strikethrough: false,
+    taskLists: false,
+    callouts: false,
+    displayMath: false,
+    maxDepth: 8,
+    customFence: (_: String) -> None,
+}
+
+/// Pipeable option modifier to toggle GFM pipe tables.
+pub def withTables(enabled: Bool): Options -> Options =
+    (opts: Options) -> Options {
+        tables: enabled,
+        strikethrough: opts.strikethrough,
+        taskLists: opts.taskLists,
+        callouts: opts.callouts,
+        displayMath: opts.displayMath,
+        maxDepth: opts.maxDepth,
+        customFence: opts.customFence,
+    }
+
+/// Pipeable option modifier to toggle GFM strikethrough (`~~...~~`).
+pub def withStrikethrough(enabled: Bool): Options -> Options =
+    (opts: Options) -> Options {
+        tables: opts.tables,
+        strikethrough: enabled,
+        taskLists: opts.taskLists,
+        callouts: opts.callouts,
+        displayMath: opts.displayMath,
+        maxDepth: opts.maxDepth,
+        customFence: opts.customFence,
+    }
+
+/// Pipeable option modifier to toggle GFM task-list checkboxes (`- [ ]`, `- [x]`).
+pub def withTaskLists(enabled: Bool): Options -> Options =
+    (opts: Options) -> Options {
+        tables: opts.tables,
+        strikethrough: opts.strikethrough,
+        taskLists: enabled,
+        callouts: opts.callouts,
+        displayMath: opts.displayMath,
+        maxDepth: opts.maxDepth,
+        customFence: opts.customFence,
+    }
+
+/// Pipeable option modifier to toggle GitHub-style callouts (`> [!NOTE]`, etc.).
+pub def withCallouts(enabled: Bool): Options -> Options =
+    (opts: Options) -> Options {
+        tables: opts.tables,
+        strikethrough: opts.strikethrough,
+        taskLists: opts.taskLists,
+        callouts: enabled,
+        displayMath: opts.displayMath,
+        maxDepth: opts.maxDepth,
+        customFence: opts.customFence,
+    }
+
+/// Pipeable option modifier to toggle `$$...$$` display math blocks.
+pub def withDisplayMath(enabled: Bool): Options -> Options =
+    (opts: Options) -> Options {
+        tables: opts.tables,
+        strikethrough: opts.strikethrough,
+        taskLists: opts.taskLists,
+        callouts: opts.callouts,
+        displayMath: enabled,
+        maxDepth: opts.maxDepth,
+        customFence: opts.customFence,
+    }
+
+/// Pipeable option modifier to configure maximum container nesting depth (clamped to `>= 1`).
+pub def withMaxDepth(depth: Int): Options -> Options =
+    (opts: Options) -> Options {
+        tables: opts.tables,
+        strikethrough: opts.strikethrough,
+        taskLists: opts.taskLists,
+        callouts: opts.callouts,
+        displayMath: opts.displayMath,
+        maxDepth: clampMaxDepth(depth),
+        customFence: opts.customFence,
+    }
+
+/// Pipeable option modifier to set a custom fenced block classifier.
+pub def withCustomFence(f: String -> Option String): Options -> Options =
+    (opts: Options) -> Options {
+        tables: opts.tables,
+        strikethrough: opts.strikethrough,
+        taskLists: opts.taskLists,
+        callouts: opts.callouts,
+        displayMath: opts.displayMath,
+        maxDepth: opts.maxDepth,
+        customFence: f,
+    }

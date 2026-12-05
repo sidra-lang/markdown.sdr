@@ -1,0 +1,393 @@
+// Comprehensive unit test suite for `markdown` (`sidra-lang/markdown.sdr`).
+
+use std.option.{Option, Some, None}
+use std.list.listLen
+use std.str.strContains
+use std.control.{(|>)}
+use markdown.{
+    Document, Block, Heading, Paragraph, Rule, Quote, Callout, ListBlock, Table, CodeBlock, Custom,
+    Inline, Text, Code, Emphasis, Strong, Strike, Link, Image, SoftBreak, HardBreak,
+    Align, AlignLeft, AlignCenter, AlignRight,
+    CalloutKind, CalloutNote, CalloutTip, CalloutImportant, CalloutWarning, CalloutCaution,
+    calloutDefaultTitle,
+    ListItem, HeadingEntry, LinkEntry,
+    Options, defaultOptions, commonMarkOptions,
+    withTables, withStrikethrough, withTaskLists, withCallouts, withDisplayMath, withMaxDepth, withCustomFence,
+    isSafeUrl, isWebUrl, hasInlineSyntax,
+    parse, parseWith, parseBlocks, parseBlocksWith, parseInline, parseInlineWith,
+    plainText, blocksPlainText, blockPlainText, inlinesPlainText,
+    walkBlocks, walkInlines, mapBlocks, mapInlines,
+    extractHeadings, extractLinks
+}
+
+def testHeadingsAndRules(): Void = {
+    let doc = parse(
+        "# H1\n## H2\n### C#\n---\n#### 1. 边沿手势：`GestureArena` + `onEdgeSwipe`\n  ##### Level 5 #####\n######\tLevel 6\n***\n___\n#hashtag\n####### seven"
+    );
+    assert(listLen(doc.blocks) == 10);
+    match doc.blocks {
+        Cons(Heading { level: 1, inlines: Cons(Text("H1"), Nil) },
+        Cons(Heading { level: 2, inlines: Cons(Text("H2"), Nil) },
+        Cons(Heading { level: 3, inlines: Cons(Text("C#"), Nil) },
+        Cons(Rule,
+        Cons(Heading { level: 4, inlines: h4Inlines },
+        Cons(Heading { level: 5, inlines: Cons(Text("Level 5"), Nil) },
+        Cons(Heading { level: 6, inlines: Cons(Text("Level 6"), Nil) },
+        Cons(Rule,
+        Cons(Rule,
+        Cons(Paragraph(tailInlines), Nil)))))))))) -> {
+            assert(inlinesPlainText(h4Inlines) == "1. 边沿手势：GestureArena + onEdgeSwipe");
+            let tailTxt = inlinesPlainText(tailInlines);
+            assert(strContains(tailTxt, "#hashtag"));
+            assert(strContains(tailTxt, "####### seven"))
+        },
+        _ -> panic("headings and rules mismatch"),
+    };
+    // Empty & whitespace-only documents
+    assert(parse("") == Document { blocks: Nil });
+    assert(parse("   \n\t\n  ") == Document { blocks: Nil });
+    // CRLF normalization
+    let crlf = parse("# Title\r\n\r\nHello\r\nworld\r\n");
+    assert(listLen(crlf.blocks) == 2);
+    printLn("[PASS] headings, horizontal rules, empty docs, and CRLF")
+}
+
+def testInlineFormattingAndEscapes(): Void = {
+    assert(!hasInlineSyntax("plain hello world 123"));
+    assert(parseInline("plain text") == [Text("plain text")]);
+    assert(parseInline("") == Nil);
+
+    // Bold, italic, underscore italic, bold-italic, strike, code, snake_case safety, CJK italic, escapes
+    let inlines = parseInline("**bold** *ital* _under_ ***both*** ~~gone~~ `code` my_var_name 这是_斜体_ \\*lit\\*");
+    assert(inlines == [
+        Strong([Text("bold")]),
+        Text(" "),
+        Emphasis([Text("ital")]),
+        Text(" "),
+        Emphasis([Text("under")]),
+        Text(" "),
+        Strong([Emphasis([Text("both")])]),
+        Text(" "),
+        Strike([Text("gone")]),
+        Text(" "),
+        Code("code"),
+        Text(" my_var_name 这是"),
+        Emphasis([Text("斜体")]),
+        Text(" *lit*"),
+    ]);
+
+    // Multi-backtick code spans preserving literal backticks and link syntax
+    let codeSpans = parseInline("示例 `[views.sdr](file:///a)` 与 `` `code` ``");
+    assert(codeSpans == [
+        Text("示例 "),
+        Code("[views.sdr](file:///a)"),
+        Text(" 与 "),
+        Code("`code`"),
+    ]);
+
+    // Nested inline formatting inside bold
+    let nested = parseInline("**1:1 跟手 ([views.sdr](file:///a/views.sdr#L1)) 与 `scrollBoxX`**");
+    assert(nested == [
+        Strong([
+            Text("1:1 跟手 ("),
+            Link { label: [Text("views.sdr")], url: "file:///a/views.sdr#L1", title: None },
+            Text(") 与 "),
+            Code("scrollBoxX"),
+        ]),
+    ]);
+
+    // Soft & hard line breaks
+    let breaks = parseInline("line1\nline2  \nline3\\\nline4");
+    assert(breaks == [
+        Text("line1"),
+        SoftBreak,
+        Text("line2"),
+        HardBreak,
+        Text("line3"),
+        HardBreak,
+        Text("line4"),
+    ]);
+
+    // Strikethrough can be disabled via CommonMark preset
+    let noStrike = parseInlineWith("~~raw~~", commonMarkOptions());
+    assert(noStrike == [Text("~~raw~~")]);
+
+    printLn("[PASS] inline formatting, escapes, code spans, nesting, and line breaks")
+}
+
+def testLinksImagesAndUrls(): Void = {
+    // Balanced parens, optional titles, angle-bracketed URLs with spaces, autolinks, images
+    let nodes = parseInline(
+        "[Rust](https://en.wikipedia.org/wiki/Rust_(programming_language)) · [Docs](https://example.com/docs \"Ref Guide\") · [**notes.md**](<file:///Users/a/My Docs/notes.md>) · <https://auto.dev> · ![Logo](https://cdn.dev/logo.png 'Brand')"
+    );
+    assert(nodes == [
+        Link {
+            label: [Text("Rust")],
+            url: "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+            title: None,
+        },
+        Text(" · "),
+        Link {
+            label: [Text("Docs")],
+            url: "https://example.com/docs",
+            title: Some("Ref Guide"),
+        },
+        Text(" · "),
+        Link {
+            label: [Strong([Text("notes.md")])],
+            url: "file:///Users/a/My Docs/notes.md",
+            title: None,
+        },
+        Text(" · "),
+        Link {
+            label: [Text("https://auto.dev")],
+            url: "https://auto.dev",
+            title: None,
+        },
+        Text(" · "),
+        Image {
+            alt: "Logo",
+            url: "https://cdn.dev/logo.png",
+            title: Some("Brand"),
+        },
+    ]);
+
+    // URL safety & web-scheme classification helpers
+    assert(isSafeUrl("https://example.com"));
+    assert(isSafeUrl("file:///tmp/a.md"));
+    assert(isSafeUrl("/api/artifacts/1"));
+    assert(!isSafeUrl("javascript:alert(1)"));
+    assert(!isSafeUrl("  JaVaScRiPt:void(0)"));
+    assert(!isSafeUrl("vbscript:msgbox(1)"));
+    assert(!isSafeUrl("data:text/html,<script>"));
+    assert(isWebUrl("https://sidra.dev"));
+    assert(isWebUrl("http://localhost:8080"));
+    assert(isWebUrl("mailto:hi@sidra.dev"));
+    assert(!isWebUrl("file:///tmp/a.md"));
+    assert(!isWebUrl("/api/state"));
+
+    printLn("[PASS] links, autolinks, images, and URL helpers")
+}
+
+def testListsNestingAndTasks(): Void = {
+    let md = "- Alpha **item**\n  - Nested child\n    1. Deep one\n    2. Deep two\n- Beta item\n\n3. Third\n4. Fourth\n\n- [ ] Todo task\n- [x] Done task\n- [X] Also done";
+    let blocks = parseBlocks(md);
+    assert(listLen(blocks) == 3);
+    match blocks {
+        Cons(ListBlock { ordered: false, start: 1, items: ulItems },
+        Cons(ListBlock { ordered: true, start: 3, items: olItems },
+        Cons(ListBlock { ordered: false, start: 1, items: taskItems }, Nil))) -> {
+            assert(listLen(ulItems) == 2);
+            assert(listLen(olItems) == 2);
+            assert(listLen(taskItems) == 3);
+            match ulItems {
+                Cons(firstIt, _) -> {
+                    assert(firstIt.checked == None);
+                    assert(listLen(firstIt.blocks) == 2);
+                    match firstIt.blocks {
+                        Cons(Paragraph(_), Cons(ListBlock { ordered: false, start: 1, items: subItems }, Nil)) ->
+                            match subItems {
+                                Cons(subIt, Nil) -> match subIt.blocks {
+                                    Cons(Paragraph(Cons(Text("Nested child"), Nil)), Cons(ListBlock { ordered: true, start: 1, items: deepItems }, Nil)) ->
+                                        assert(listLen(deepItems) == 2),
+                                    _ -> panic("expected 3rd-level ordered list"),
+                                },
+                                _ -> panic("expected single nested child item"),
+                            },
+                        _ -> panic("expected nested unordered list"),
+                    }
+                },
+                Nil -> panic("expected ul items"),
+            };
+            match taskItems {
+                Cons(t1, Cons(t2, Cons(t3, Nil))) -> {
+                    assert(t1.checked == Some(false));
+                    assert(t2.checked == Some(true));
+                    assert(t3.checked == Some(true))
+                },
+                _ -> panic("expected 3 task items"),
+            }
+        },
+        _ -> panic("expected ul, ol(start=3), and task list"),
+    };
+
+    // Fenced code block inside a list item preserves blank lines and indentation
+    let listWithCode = "- Step one\n\n  ```sdr\n  let a = 1\n\n  let b = 2\n  ```\n- Step two";
+    match parseBlocks(listWithCode) {
+        Cons(ListBlock { ordered: false, start: 1, items: Cons(it1, Cons(_, Nil)) }, Nil) ->
+            match it1.blocks {
+                Cons(Paragraph(_), Cons(CodeBlock { info: "sdr", lang: "sdr", code }, Nil)) ->
+                    assert(code == "let a = 1\n\nlet b = 2"),
+                _ -> panic("expected paragraph + code block inside list item"),
+            },
+        _ -> panic("expected list with fenced code item"),
+    };
+
+    // Task lists disabled when `taskLists: false`
+    let noTasks = parseBlocksWith("- [x] Not a checkbox", defaultOptions() |> withTaskLists(false));
+    match noTasks {
+        Cons(ListBlock { ordered: false, start: 1, items: Cons(it, Nil) }, Nil) -> {
+            assert(it.checked == None);
+            assert(blocksPlainText(it.blocks) == "[x] Not a checkbox")
+        },
+        _ -> panic("expected plain list item when taskLists disabled"),
+    };
+
+    printLn("[PASS] lists, multi-level nesting, fenced code in items, and task lists")
+}
+
+def testQuotesCalloutsTablesAndFences(): Void = {
+    let md = "> [!TIP] Pro Tip\n> Use `sidra verify`.\n\n> [!WARNING]\n> Watch out.\n\n> Plain quote\n\n| Col A | Col B | Col C |\n| :--- | :---: | ---: |\n| `a|b` | **mid** | c\\|d |\n\n```rust title=main.rs\nfn main() {}\n```\n\n~~~\nplain tilde fence\n~~~";
+    let blocks = parseBlocks(md);
+    assert(listLen(blocks) == 6);
+    match blocks {
+        Cons(Callout { kind: CalloutTip, title: "Pro Tip", blocks: tipBlocks },
+        Cons(Callout { kind: CalloutWarning, title: "Warning", blocks: _ },
+        Cons(Quote(qBlocks),
+        Cons(Table { headers, aligns, rows },
+        Cons(CodeBlock { info: "rust title=main.rs", lang: "rust", code: "fn main() {}" },
+        Cons(CodeBlock { info: "", lang: "", code: "plain tilde fence" }, Nil)))))) -> {
+            assert(blocksPlainText(tipBlocks) == "Use sidra verify.");
+            assert(blocksPlainText(qBlocks) == "Plain quote");
+            assert(aligns == [AlignLeft, AlignCenter, AlignRight]);
+            assert(listLen(headers) == 3);
+            assert(listLen(rows) == 1);
+            match rows {
+                Cons(Cons(c0, Cons(c1, Cons(c2, Nil))), Nil) -> {
+                    assert(c0 == [Code("a|b")]);
+                    assert(c1 == [Strong([Text("mid")])]);
+                    assert(c2 == [Text("c|d")])
+                },
+                _ -> panic("expected 3 parsed table cells"),
+            }
+        },
+        _ -> panic("expected callouts, quote, table, and fenced code blocks"),
+    };
+
+    // Callouts and tables can be disabled via options
+    let plainOpts = commonMarkOptions();
+    match parseBlocksWith("> [!NOTE]\n> Body", plainOpts) {
+        Cons(Quote(_), Nil) -> (),
+        _ -> panic("expected plain Quote when callouts disabled"),
+    };
+    match parseBlocksWith("| a | b |\n|---|---|\n| 1 | 2 |", plainOpts) {
+        Cons(Paragraph(_), Nil) -> (),
+        _ -> panic("expected Paragraph when tables disabled"),
+    };
+
+    assert(calloutDefaultTitle(CalloutNote) == "Note");
+    assert(calloutDefaultTitle(CalloutImportant) == "Important");
+    assert(calloutDefaultTitle(CalloutCaution) == "Caution");
+
+    printLn("[PASS] quotes, callouts, aligned tables, and fenced code blocks")
+}
+
+def testCustomExtensionsAndMath(): Void = {
+    let opts = defaultOptions()
+        |> withDisplayMath(true)
+        |> withCustomFence((lang: String) ->
+            if (lang == "mermaid") Some("mermaid")
+            else if (lang == "svg") Some("svg")
+            else None
+        );
+    let src = "Price is $50 to $100 (escaped \\$$not math\\$$).\n\nInline display $$E = mc^2$$ end.\n\n$$\n\\frac{a}{b}\n$$\n\n```MERMAID\ngraph LR; A-->B\n```\n\n```sidra\nlet x = 1\n```";
+    let doc = parseWith(src, opts);
+    match doc.blocks {
+        Cons(Paragraph(pPrice),
+        Cons(Paragraph(pBefore),
+        Cons(Custom { kind: "math", payload: "E = mc^2" },
+        Cons(Paragraph(pAfter),
+        Cons(Custom { kind: "math", payload: "\\frac{a}{b}" },
+        Cons(Custom { kind: "mermaid", payload: "graph LR; A-->B" },
+        Cons(CodeBlock { info: "sidra", lang: "sidra", code: "let x = 1" }, Nil))))))) -> {
+            assert(strContains(inlinesPlainText(pPrice), "$50"));
+            assert(strContains(inlinesPlainText(pPrice), "$100"));
+            assert(inlinesPlainText(pBefore) == "Inline display");
+            assert(inlinesPlainText(pAfter) == "end.")
+        },
+        _ -> panic("custom extensions / display math mismatch"),
+    };
+
+    // By default `$$` is NOT split into math
+    let defaultDoc = parse("$$E = mc^2$$");
+    match defaultDoc.blocks {
+        Cons(Paragraph(_), Nil) -> (),
+        _ -> panic("expected Paragraph when displayMath is false"),
+    };
+
+    printLn("[PASS] display math ($$...$$), currency safety, and custom fence kinds")
+}
+
+def testPlainTextTraversalAndExtraction(): Void = {
+    let doc = parse(
+        "# Welcome to **Sidra**\n\nRead [the guide](https://sidra.dev/guide \"Guide\") and `sidra doc`.\n\n## API\n\n> [!NOTE]\n> Visit <https://github.com/sidra-lang>.\n\n| Pkg | Link |\n|---|---|\n| markdown | [repo](https://github.com/sidra-lang/markdown.sdr) |"
+    );
+
+    // Heading extraction (TOC)
+    let headings = extractHeadings(doc);
+    assert(headings == [
+        HeadingEntry { level: 1, text: "Welcome to Sidra" },
+        HeadingEntry { level: 2, text: "API" },
+    ]);
+
+    // Link extraction across paragraphs, callouts, and tables
+    let links = extractLinks(doc);
+    assert(links == [
+        LinkEntry { text: "the guide", url: "https://sidra.dev/guide", title: Some("Guide") },
+        LinkEntry { text: "https://github.com/sidra-lang", url: "https://github.com/sidra-lang", title: None },
+        LinkEntry { text: "repo", url: "https://github.com/sidra-lang/markdown.sdr", title: None },
+    ]);
+
+    // Plain-text extraction
+    let txt = plainText(doc);
+    assert(strContains(txt, "Welcome to Sidra"));
+    assert(strContains(txt, "Read the guide and sidra doc."));
+    assert(strContains(txt, "markdown | repo"));
+
+    // Structural `walkBlocks` and `mapInlines` / `mapBlocks`
+    let blockCount = cell 0;
+    walkBlocks(doc.blocks, (_: Block) -> blockCount <- @blockCount + 1);
+    assert(@blockCount == 6); // H1, P, H2, Callout, inner P, Table
+
+    let inlineCount = cell 0;
+    walkInlines(parseInline("**a** `b`"), (_: Inline) -> inlineCount <- @inlineCount + 1);
+    assert(@inlineCount == 4); // Strong, Text("a"), Text(" "), Code("b")
+
+    let strippedLinks = mapInlines(
+        parseInline("Go to [Docs](https://sidra.dev)"),
+        (node: Inline) -> match node {
+            Link { label, url: _, title: _ } -> Emphasis(label),
+            other -> other,
+        }
+    );
+    assert(strippedLinks == [Text("Go to "), Emphasis([Text("Docs")])]);
+
+    let demoted = mapBlocks(
+        parseBlocks("# Top\n\n> # Quoted"),
+        (blk: Block) -> match blk {
+            Heading { level, inlines } -> Heading { level: if (level < 6) level + 1 else 6, inlines: inlines },
+            other -> other,
+        }
+    );
+    match demoted {
+        Cons(Heading { level: 2, inlines: _ }, Cons(Quote(Cons(Heading { level: 2, inlines: _ }, Nil)), Nil)) -> (),
+        _ -> panic("expected mapBlocks to transform top-level and nested headings"),
+    };
+
+    // Depth guard via `withMaxDepth`
+    let shallow = parseWith("> > > deep", defaultOptions() |> withMaxDepth(1));
+    assert(listLen(shallow.blocks) == 1);
+
+    printLn("[PASS] plainText, extractHeadings, extractLinks, walk, and map transforms")
+}
+
+def main(): Void = {
+    testHeadingsAndRules();
+    testInlineFormattingAndEscapes();
+    testLinksImagesAndUrls();
+    testListsNestingAndTasks();
+    testQuotesCalloutsTablesAndFences();
+    testCustomExtensionsAndMath();
+    testPlainTextTraversalAndExtraction();
+    printLn("All markdown.sdr tests passed!")
+}

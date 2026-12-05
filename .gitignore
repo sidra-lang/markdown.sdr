@@ -1,0 +1,8 @@
+build/
+sidra.local.toml
+*.o
+*.ll
+*.wasm
+*.mjs
+*.d.ts
+.DS_Store

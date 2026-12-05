@@ -1,0 +1,194 @@
+/// Verified low-level ASCII, indentation, backtick-run, and URL-safety scanners (`markdown.scan`).
+
+use std.bytes.{bytesNew, bytesPushByte, bytesToString}
+use std.str.{strTrim, strStartsWith}
+
+/// ASCII digit predicate (`'0'`..`'9'`).
+pub verified def isAsciiDigit(b: Int): Bool
+    ensures r -> r <==> (b >= 48 && b <= 57)
+=
+    b >= 48 && b <= 57
+
+/// ASCII alphanumeric word byte (`0-9`, `A-Z`, `a-z`).
+pub verified def isAsciiWordByte(b: Int): Bool
+    ensures r -> r <==> ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122))
+=
+    (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+
+/// Horizontal whitespace predicate (`' '` or `'\t'`).
+pub verified def isSpaceOrTab(b: Int): Bool
+    ensures r -> r <==> (b == 32 || b == 9)
+=
+    b == 32 || b == 9
+
+/// CommonMark backslash-escapable ASCII punctuation bytes.
+pub verified def isEscapablePunct(b: Int): Bool =
+    b == 92 || b == 42 || b == 95 || b == 96 || b == 91 || b == 93 || b == 40 || b == 41
+        || b == 126 || b == 60 || b == 62 || b == 124 || b == 35 || b == 45 || b == 43
+        || b == 33 || b == 46 || b == 36 || b == 34 || b == 39
+
+/// Lowercase ASCII letters (`A-Z` -> `a-z`), preserving all other bytes (including UTF-8).
+pub def asciiLower(s: String): String = {
+    let n = strLen(s);
+    let b = bytesNew();
+    let i = cell 0;
+    while (@i < n) {
+        let ch = strByteAt(s, @i);
+        let out = if (ch >= 65 && ch <= 90) ch + 32 else ch;
+        let _ = bytesPushByte(b, out);
+        i <- @i + 1
+    };
+    bytesToString(b)
+}
+
+/// Uppercase ASCII letters (`a-z` -> `A-Z`), preserving all other bytes (including UTF-8).
+pub def asciiUpper(s: String): String = {
+    let n = strLen(s);
+    let b = bytesNew();
+    let i = cell 0;
+    while (@i < n) {
+        let ch = strByteAt(s, @i);
+        let out = if (ch >= 97 && ch <= 122) ch - 32 else ch;
+        let _ = bytesPushByte(b, out);
+        i <- @i + 1
+    };
+    bytesToString(b)
+}
+
+/// Remove a single trailing `'\r'` byte from CRLF line endings.
+pub def stripTrailingCr(s: String): String = {
+    let n = strLen(s);
+    if (n > 0 && strByteAt(s, n - 1) == 13) strSlice(s, 0, n - 1) else s
+}
+
+/// Return `true` when `s` contains only whitespace.
+pub def isBlankLine(s: String): Bool = strLen(strTrim(s)) == 0
+
+/// Count visual leading indentation columns (`' '` = 1, `'\t'` = 4) and return `(cols, byteOffset)`.
+pub verified def leadingIndent(s: String): (Int, Int)
+    ensures res -> {
+        let (cols, idx) = res;
+        cols >= 0 && 0 <= idx && idx <= strLen(s)
+    }
+= {
+    let n = strLen(s);
+    let i = cell 0;
+    let cols = cell 0;
+    while (@i < n && isSpaceOrTab(strByteAt(s, @i)))
+        invariant 0 <= @i && @i <= n && 0 <= @cols && @cols <= 1073741824
+        decreases n - @i
+    {
+        if (@cols < 1073741820) {
+            if (strByteAt(s, @i) == 9) { cols <- @cols + 4 } else { cols <- @cols + 1 }
+        };
+        i <- @i + 1
+    };
+    (@cols, @i)
+}
+
+/// Strip up to `targetCols` columns of leading indentation.
+pub def stripIndentCols(s: String, targetCols: Int): String = {
+    let n = strLen(s);
+    let i = cell 0;
+    let cols = cell 0;
+    while (@i < n && @cols < targetCols && isSpaceOrTab(strByteAt(s, @i))) {
+        let step = if (strByteAt(s, @i) == 9) 4 else 1;
+        cols <- @cols + step;
+        i <- @i + 1
+    };
+    strSlice(s, @i, n)
+}
+
+/// Check for UTF-8 U+3000 ideographic space (`0xE3 0x80 0x80`) at `pos`.
+pub verified def isIdeographicSpaceAt(s: String, n: Int, pos: Int): Bool
+    requires 0 <= pos && 0 <= n && n <= strLen(s)
+=
+    pos < n - 2
+        && strByteAt(s, pos) == 0xE3
+        && strByteAt(s, pos + 1) == 0x80
+        && strByteAt(s, pos + 2) == 0x80
+
+/// Byte width of an inline separator space at `pos` (`1` for space/tab, `3` for U+3000, `0` otherwise).
+pub verified def spaceSepLenAt(s: String, n: Int, pos: Int): Int
+    requires 0 <= pos && 0 <= n && n <= strLen(s)
+    ensures r -> r == 0 || r == 1 || r == 3
+=
+    if (pos >= n) 0
+    else if (isSpaceOrTab(strByteAt(s, pos))) 1
+    else if (isIdeographicSpaceAt(s, n, pos)) 3
+    else 0
+
+/// Return `true` when every byte of `s` is ASCII space (`0x20`).
+pub verified def isAllSpaces(s: String): Bool = {
+    let n = strLen(s);
+    let i = cell 0;
+    let all = cell true;
+    while (@i < n && @all)
+        invariant 0 <= @i && @i <= n
+        decreases n - @i
+    {
+        if (strByteAt(s, @i) != 32) { all <- false };
+        i <- @i + 1
+    };
+    @all
+}
+
+/// Skip an inline backtick code span starting at `pos`, returning the byte index immediately after
+/// the matching closing backtick run (or immediately after the opening run if unclosed on the line).
+pub verified def skipBacktickRun(raw: String, n: Int, pos: Int): Int
+    requires 0 <= pos && pos < n && n <= strLen(raw)
+    ensures r -> pos < r && r <= n
+= {
+    let openEnd = cell (pos + 1);
+    while (@openEnd < n && strByteAt(raw, @openEnd) == 96)
+        invariant pos < @openEnd && @openEnd <= n
+        decreases n - @openEnd
+    {
+        openEnd <- @openEnd + 1
+    };
+    let tlen = @openEnd - pos;
+    let k = cell @openEnd;
+    let tclose = cell (-1);
+    while (@k < n && @tclose < 0)
+        invariant @openEnd <= @k && @k <= n && (@tclose < 0 || (@openEnd < @tclose && @tclose <= n))
+        decreases n - @k
+    {
+        let kb = strByteAt(raw, @k);
+        if (kb == 10) {
+            k <- n
+        } else if (kb == 96) {
+            let re = cell (@k + 1);
+            while (@re < n && strByteAt(raw, @re) == 96)
+                invariant @k < @re && @re <= n
+                decreases n - @re
+            {
+                re <- @re + 1
+            };
+            if (@re - @k == tlen) {
+                tclose <- @re;
+                k <- n
+            } else {
+                k <- @re
+            }
+        } else {
+            k <- @k + 1
+        }
+    };
+    if (@tclose > 0) @tclose else @openEnd
+}
+
+/// Return `true` if `url` does not start with an unsafe executable scheme (`javascript:`, `vbscript:`, `data:`).
+pub def isSafeUrl(url: String): Bool = {
+    let low = asciiLower(strTrim(url));
+    !(strStartsWith(low, "javascript:")
+        || strStartsWith(low, "vbscript:")
+        || strStartsWith(low, "data:"))
+}
+
+/// Return `true` if `url` uses a standard external web or mail scheme (`http://`, `https://`, `mailto:`).
+pub def isWebUrl(url: String): Bool = {
+    let low = asciiLower(strTrim(url));
+    strStartsWith(low, "http://")
+        || strStartsWith(low, "https://")
+        || strStartsWith(low, "mailto:")
+}
