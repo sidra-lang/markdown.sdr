@@ -3,20 +3,20 @@
 use std.option.{Option, Some, None}
 
 /// Table column alignment parsed from a GFM separator row (`:---`, `:---:`, `---:`).
-pub data Align : Eq {
+pub data Align {
     AlignLeft,
     AlignCenter,
     AlignRight,
-}
+} : Eq
 
 /// GitHub-style callout variant (`> [!NOTE]`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`).
-pub data CalloutKind : Eq {
+pub data CalloutKind {
     CalloutNote,
     CalloutTip,
     CalloutImportant,
     CalloutWarning,
     CalloutCaution,
-}
+} : Eq
 
 /// Return the standard display title for a `CalloutKind`.
 pub verified def calloutDefaultTitle(kind: CalloutKind): String = match kind {
@@ -28,7 +28,7 @@ pub verified def calloutDefaultTitle(kind: CalloutKind): String = match kind {
 }
 
 /// Inline Markdown AST node.
-pub data Inline : Eq {
+pub data Inline {
     /// Literal text run with backslash escapes resolved.
     Text(String),
     /// Inline code span (`` `code` `` or multi-backtick `` `` `code` `` ``).
@@ -55,16 +55,16 @@ pub data Inline : Eq {
     SoftBreak,
     /// Explicit hard line break (`  \n` or `\\\n`).
     HardBreak,
-}
+} : Eq
 
 /// Single list item with optional GFM task-list checkbox and nested child blocks.
-pub data ListItem : Eq {
+pub data ListItem {
     checked: Option Bool,
     blocks: List Block,
-}
+} : Eq
 
 /// Structured Markdown block AST node.
-pub data Block : Eq {
+pub data Block {
     /// ATX heading (`#`..`######`, `level` in `1..=6`).
     Heading {
         level: Int,
@@ -105,25 +105,25 @@ pub data Block : Eq {
         kind: String,
         payload: String,
     },
-}
+} : Eq
 
 /// Top-level parsed Markdown document.
-pub data Document : Eq {
+pub data Document {
     blocks: List Block,
-}
+} : Eq
 
 /// Extracted heading entry for tables of contents and outlines.
-pub data HeadingEntry : Eq {
+pub data HeadingEntry {
     level: Int,
     text: String,
-}
+} : Eq
 
 /// Extracted hyperlink entry from a Markdown document.
-pub data LinkEntry : Eq {
+pub data LinkEntry {
     text: String,
     url: String,
     title: Option String,
-}
+} : Eq
 
 /// Parser configuration controlling CommonMark + GFM extensions and custom fenced blocks.
 pub data Options {
