@@ -11,7 +11,7 @@ pub use markdown.ast.{
     Align, AlignLeft, AlignCenter, AlignRight,
     CalloutKind, CalloutNote, CalloutTip, CalloutImportant, CalloutWarning, CalloutCaution,
     calloutDefaultTitle,
-    Inline, Text, Code, Emphasis, Strong, Strike, Link, Image, SoftBreak, HardBreak,
+    Inline, Text, Code, Math, Emphasis, Strong, Strike, Link, Image, SoftBreak, HardBreak,
     ListItem, Block, Heading, Paragraph, Rule, Quote, Callout, ListBlock, Table, CodeBlock, Custom,
     Document, HeadingEntry, LinkEntry,
     Options, clampMaxDepth, defaultOptions, commonMarkOptions,
