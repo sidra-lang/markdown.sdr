@@ -4,7 +4,7 @@ use std.list.{listRev, listMap}
 use std.bytes.{Bytes, bytesNew, bytesPushStr, bytesToString}
 use std.str.{strTrim, strJoin}
 use markdown.ast.{
-    Inline, Text, Code, Emphasis, Strong, Strike, Link, Image, SoftBreak, HardBreak,
+    Inline, Text, Code, Math, Emphasis, Strong, Strike, Link, Image, SoftBreak, HardBreak,
     ListItem, Block, Heading, Paragraph, Rule, Quote, Callout, ListBlock, Table, CodeBlock, Custom,
     Document, HeadingEntry, LinkEntry
 }
@@ -18,6 +18,7 @@ def appendInlinesPlain(inlines: List Inline, buf: Bytes): Void = {
                 match node {
                     Text(s) -> { let _ = bytesPushStr(buf, s); () },
                     Code(c) -> { let _ = bytesPushStr(buf, c); () },
+                    Math(m) -> { let _ = bytesPushStr(buf, m); () },
                     Emphasis(xs) -> appendInlinesPlain(xs, buf),
                     Strong(xs) -> appendInlinesPlain(xs, buf),
                     Strike(xs) -> appendInlinesPlain(xs, buf),

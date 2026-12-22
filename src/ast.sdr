@@ -33,6 +33,9 @@ pub data Inline {
     Text(String),
     /// Inline code span (`` `code` `` or multi-backtick `` `` `code` `` ``).
     Code(String),
+    /// Inline math span (`$$...$$` on a line with surrounding text or inside a table cell).
+    /// Only produced when `opts.displayMath` is enabled; single `$` stays literal text.
+    Math(String),
     /// Emphasized inline content (`*...*` or `_..._`).
     Emphasis(List Inline),
     /// Strongly emphasized inline content (`**...**` or `__...__`).
@@ -135,7 +138,8 @@ pub data Options {
     taskLists: Bool,
     /// Enable GitHub-style callouts (`> [!NOTE]`, etc.). Default: `true`.
     callouts: Bool,
-    /// Enable `$$...$$` display math emitted as `Custom { kind: "math", payload }`.
+    /// Enable `$$...$$` math (standalone single/multi-line blocks emit `Custom { kind: "math", payload }`,
+    /// inline `$$...$$` within prose/lists/headings/tables emits `Inline.Math(payload)`).
     /// Single `$` is never parsed as math so currency text like `$50` remains literal. Default: `false`.
     displayMath: Bool,
     /// Maximum nesting depth for recursive containers (`Quote`, `Callout`, `ListBlock`). Default: `8`.

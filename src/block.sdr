@@ -390,63 +390,43 @@ def isBlockInterrupt(line: String, enableTaskLists: Bool): Bool =
         || match stripQuoteLine(line) { Some(_) -> true, None -> false }
         || match parseListMarker(line, enableTaskLists) { Some(_) -> true, None -> false }
 
-/// Split paragraph text on `$$...$$` display math (only when `opts.displayMath` is true).
-/// Single `$` is never treated as math; respects inline backticks and `\$$`.
-def emitParagraphWithMath(txt: String, opts: Options, rev: Cell (List Block)): Void = {
-    let trimmed = strTrim(txt);
-    if (strLen(trimmed) == 0) {
-        ()
-    } else if (!(opts.displayMath) || !strContains(trimmed, "$$")) {
-        rev <- Cons(Paragraph(parseInlineWith(trimmed, opts)), @rev)
-    } else {
-        let n = strLen(trimmed);
-        let i = cell 0;
-        let start = cell 0;
-        let inBacktick = cell false;
-        while (@i < n) {
-            let b = strByteAt(trimmed, @i);
-            if (b == 96) {
-                inBacktick <- !(@inBacktick);
-                i <- @i + 1
-            } else if (!(@inBacktick) && b == 36 && @i + 1 < n && strByteAt(trimmed, @i + 1) == 36) {
-                let escaped = @i > 0 && strByteAt(trimmed, @i - 1) == 92;
-                if (escaped) {
-                    i <- @i + 2
-                } else {
-                    let j = cell (@i + 2);
-                    let close = cell (-1);
-                    while (@j + 1 < n && @close < 0) {
-                        if (strByteAt(trimmed, @j) == 36 && strByteAt(trimmed, @j + 1) == 36) {
-                            let cEsc = @j > @i + 2 && strByteAt(trimmed, @j - 1) == 92;
-                            if (cEsc) { j <- @j + 2 } else { close <- @j }
-                        } else {
-                            j <- @j + 1
-                        }
-                    };
-                    if (@close >= @i + 2) {
-                        let expr = strTrim(strSlice(trimmed, @i + 2, @close));
-                        if (strLen(expr) > 0) {
-                            let before = strTrim(strSlice(trimmed, @start, @i));
-                            if (strLen(before) > 0) {
-                                rev <- Cons(Paragraph(parseInlineWith(before, opts)), @rev)
-                            };
-                            rev <- Cons(Custom { kind: "math", payload: expr }, @rev);
-                            i <- @close + 2;
-                            start <- @i
-                        } else {
-                            i <- @close + 2
-                        }
-                    } else {
-                        i <- @i + 2
-                    }
-                }
+def isEscapedAt(s: String, pos: Int): Bool = {
+    let k = cell (pos - 1);
+    let bs = cell 0;
+    while (@k >= 0 && strByteAt(s, @k) == 92) {
+        bs <- @bs + 1;
+        k <- @k - 1
+    };
+    (@bs % 2) == 1
+}
+
+/// Detect a standalone single-line display math line (`$$...$$`) with no surrounding non-whitespace text.
+/// Returns `Some(trimmedExpr)` only when the line starts and ends with unescaped `$$`, has non-empty content,
+/// and contains no extra unescaped `$$` delimiter inside (so `$$a$$ + $$b$$` stays inline prose).
+def parseStandaloneMathLine(line: String): Option String = {
+    let t = strTrim(line);
+    let n = strLen(t);
+    if (n <= 4) None
+    else if (strByteAt(t, 0) != 36 || strByteAt(t, 1) != 36) None
+    else if (strByteAt(t, n - 2) != 36 || strByteAt(t, n - 1) != 36) None
+    else if (isEscapedAt(t, n - 2)) None
+    else {
+        let j = cell 2;
+        let hasInner = cell false;
+        while (@j + 1 < n - 2 && !(@hasInner)) {
+            let b = strByteAt(t, @j);
+            if (b == 92 && @j + 1 < n - 2) {
+                j <- @j + 2
+            } else if (b == 36 && strByteAt(t, @j + 1) == 36) {
+                hasInner <- true
             } else {
-                i <- @i + 1
+                j <- @j + 1
             }
         };
-        let tail = strTrim(strSlice(trimmed, @start, n));
-        if (strLen(tail) > 0) {
-            rev <- Cons(Paragraph(parseInlineWith(tail, opts)), @rev)
+        if (@hasInner) None
+        else {
+            let expr = strTrim(strSlice(t, 2, n - 2));
+            if (strLen(expr) > 0) Some(expr) else None
         }
     }
 }
@@ -464,7 +444,7 @@ def parseLines(lines: List String, opts: Options, depth: Int): List Block = {
     let flushProse = () -> {
         let joined = strJoin(listRev(@proseBuf), "\n");
         if (strLen(strTrim(joined)) > 0) {
-            emitParagraphWithMath(joined, opts, rev)
+            rev <- Cons(Paragraph(parseInlineWith(joined, opts)), @rev)
         };
         proseBuf <- Nil
     };
@@ -502,7 +482,13 @@ def parseLines(lines: List String, opts: Options, depth: Int): List Block = {
                         proseBuf <- Cons(line, @proseBuf);
                         cur <- rest
                     }
-                } else {
+                } else match (if (opts.displayMath) parseStandaloneMathLine(line) else None) {
+                    Some(expr) -> {
+                        flushProse();
+                        rev <- Cons(Custom { kind: "math", payload: expr }, @rev);
+                        cur <- rest
+                    },
+                    None -> {
                     match parseFenceOpen(line) {
                         Some((fChar, fLen, info, lang)) -> {
                             flushProse();
@@ -710,6 +696,7 @@ def parseLines(lines: List String, opts: Options, depth: Int): List Block = {
                             },
                         },
                     }
+                    },
                 }
             },
         }

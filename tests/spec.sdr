@@ -6,7 +6,7 @@ use std.str.strContains
 use std.control.{(|>)}
 use markdown.{
     Document, Block, Heading, Paragraph, Rule, Quote, Callout, ListBlock, Table, CodeBlock, Custom,
-    Inline, Text, Code, Emphasis, Strong, Strike, Link, Image, SoftBreak, HardBreak,
+    Inline, Text, Code, Math, Emphasis, Strong, Strike, Link, Image, SoftBreak, HardBreak,
     Align, AlignLeft, AlignCenter, AlignRight,
     CalloutKind, CalloutNote, CalloutTip, CalloutImportant, CalloutWarning, CalloutCaution,
     calloutDefaultTitle,
@@ -290,32 +290,41 @@ def testCustomExtensionsAndMath(): Void = {
             else if (lang == "svg") Some("svg")
             else None
         );
-    let src = "Price is $50 to $100 (escaped \\$$not math\\$$).\n\nInline display $$E = mc^2$$ end.\n\n$$\n\\frac{a}{b}\n$$\n\n```MERMAID\ngraph LR; A-->B\n```\n\n```sidra\nlet x = 1\n```";
+    let src = "Price is $50 to $100 (escaped \\$$not math\\$$, code `$$x$$`).\n\nInline display $$E = mc^2$$ end.\n\n- 2b_let_const（$$N=1600$$）：check\n\nTwo on one line: $$a$$ + $$b$$.\n\n$$a$$ + $$b$$\n\n| Algo | Cost |\n|---|---|\n| Sort | $$O(N^2)$$ |\n\n$$E = mc^2$$\n\n$$\n\\frac{a}{b}\n$$\n\n```MERMAID\ngraph LR; A-->B\n```\n\n```sidra\nlet x = 1\n```";
     let doc = parseWith(src, opts);
     match doc.blocks {
         Cons(Paragraph(pPrice),
-        Cons(Paragraph(pBefore),
+        Cons(Paragraph(pInline),
+        Cons(ListBlock { ordered: false, start: 1, items: Cons(ListItem { checked: None, blocks: Cons(Paragraph(pList), Nil) }, Nil) },
+        Cons(Paragraph(pTwo),
+        Cons(Paragraph(pTwoEdge),
+        Cons(Table { headers: _, aligns: _, rows: Cons(Cons(_, Cons(cMath, Nil)), Nil) },
         Cons(Custom { kind: "math", payload: "E = mc^2" },
-        Cons(Paragraph(pAfter),
         Cons(Custom { kind: "math", payload: "\\frac{a}{b}" },
         Cons(Custom { kind: "mermaid", payload: "graph LR; A-->B" },
-        Cons(CodeBlock { info: "sidra", lang: "sidra", code: "let x = 1" }, Nil))))))) -> {
-            assert(strContains(inlinesPlainText(pPrice), "$50"));
-            assert(strContains(inlinesPlainText(pPrice), "$100"));
-            assert(inlinesPlainText(pBefore) == "Inline display");
-            assert(inlinesPlainText(pAfter) == "end.")
+        Cons(CodeBlock { info: "sidra", lang: "sidra", code: "let x = 1" }, Nil)))))))))) -> {
+            assert(pPrice == [
+                Text("Price is $50 to $100 (escaped $$not math$$, code "),
+                Code("$$x$$"),
+                Text(")."),
+            ]);
+            assert(pInline == [Text("Inline display "), Math("E = mc^2"), Text(" end.")]);
+            assert(pList == [Text("2b_let_const（"), Math("N=1600"), Text("）：check")]);
+            assert(pTwo == [Text("Two on one line: "), Math("a"), Text(" + "), Math("b"), Text(".")]);
+            assert(pTwoEdge == [Math("a"), Text(" + "), Math("b")]);
+            assert(cMath == [Math("O(N^2)")])
         },
         _ -> panic("custom extensions / display math mismatch"),
     };
 
-    // By default `$$` is NOT split into math
+    // By default `$$` is NOT parsed as math (neither block nor inline)
     let defaultDoc = parse("$$E = mc^2$$");
     match defaultDoc.blocks {
-        Cons(Paragraph(_), Nil) -> (),
-        _ -> panic("expected Paragraph when displayMath is false"),
+        Cons(Paragraph(Cons(Text("$$E = mc^2$$"), Nil)), Nil) -> (),
+        _ -> panic("expected literal Paragraph when displayMath is false"),
     };
 
-    printLn("[PASS] display math ($$...$$), currency safety, and custom fence kinds")
+    printLn("[PASS] inline & display math ($$...$$), tables, currency safety, and custom fence kinds")
 }
 
 def testPlainTextTraversalAndExtraction(): Void = {
