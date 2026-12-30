@@ -33,7 +33,7 @@ Add to `sidra.toml`:
 
 ```toml
 [deps]
-markdown = { git = "github.com/sidra-lang/markdown.sdr", version = "0.1.0" }
+markdown = { git = "github.com/sidra-lang/markdown.sdr", version = "0.1.1" }
 ```
 
 ## Quick Start
