@@ -1,7 +1,8 @@
 /// Pure CommonMark + GFM block Markdown parser (`markdown.block`).
 
 use std.option.{Option, Some, None}
-use std.list.{listLen, listRev, listMap}
+use std.list.listRev
+use std.control.{len, map}
 use std.bytes.{bytesNew, bytesPushByte, bytesToString}
 use std.str.{strTrim, strContains, strSplitChar, strJoin}
 use markdown.ast.{
@@ -339,7 +340,7 @@ def parseTableSepAligns(line: String): Option (List Align) = {
         None
     } else {
         let rawCells = splitTableCells(t);
-        if (listLen(rawCells) == 0) {
+        if (len(rawCells) == 0) {
             None
         } else {
             let alignsRev: Cell (List Align) = cell Nil;
@@ -655,14 +656,14 @@ def parseLines(lines: List String, opts: Options, depth: Int): List Block = {
                                                 Some(aligns) -> {
                                                     flushProse();
                                                     let rawHeaders = splitTableCells(line);
-                                                    let headers = listMap(rawHeaders, (h: String) -> parseInlineWith(h, opts));
+                                                    let headers = map(rawHeaders, (h: String) -> parseInlineWith(h, opts));
                                                     let rowsRev: Cell (List (List (List markdown.ast.Inline))) = cell Nil;
                                                     let rCur = cell afterSep;
                                                     while (match @rCur {
                                                         Cons(rl, rr) ->
                                                             if (!isBlankLine(rl) && hasUnescapedPipe(rl) && !isBlockInterrupt(rl, opts.taskLists)) {
                                                                 let rawCells = splitTableCells(rl);
-                                                                let parsedRow = listMap(rawCells, (c: String) -> parseInlineWith(c, opts));
+                                                                let parsedRow = map(rawCells, (c: String) -> parseInlineWith(c, opts));
                                                                 rowsRev <- Cons(parsedRow, @rowsRev);
                                                                 rCur <- rr;
                                                                 true
@@ -707,7 +708,7 @@ def parseLines(lines: List String, opts: Options, depth: Int): List Block = {
 
 /// Parse `src` into a list of `Block` nodes using explicit `Options`.
 pub def parseBlocksWith(src: String, opts: Options): List Block = {
-    let rawLines = listMap(strSplitChar(src, '\n'), stripTrailingCr);
+    let rawLines = map(strSplitChar(src, '\n'), stripTrailingCr);
     parseLines(rawLines, opts, 0)
 }
 

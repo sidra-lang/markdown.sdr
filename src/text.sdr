@@ -1,6 +1,7 @@
 /// Plain-text extraction, AST traversal, and structural transforms (`markdown.text`).
 
-use std.list.{listRev, listMap}
+use std.list.listRev
+use std.control.map
 use std.bytes.{Bytes, bytesNew, bytesPushStr, bytesToString}
 use std.str.{strTrim, strJoin}
 use markdown.ast.{
@@ -67,14 +68,14 @@ pub def blockPlainText(blk: Block): String = match blk {
     },
     Table { headers, aligns: _, rows } -> {
         let linesRev: Cell (List String) = cell Nil;
-        let hLine = strJoin(listMap(headers, inlinesPlainText), " | ");
+        let hLine = strJoin(map(headers, inlinesPlainText), " | ");
         if (strLen(strTrim(hLine)) > 0) { linesRev <- Cons(hLine, @linesRev) };
         let rc = cell rows;
         while (match @rc { Nil -> false, _ -> true }) {
             match @rc {
                 Cons(rowCells, rr) -> {
                     rc <- rr;
-                    let rLine = strJoin(listMap(rowCells, inlinesPlainText), " | ");
+                    let rLine = strJoin(map(rowCells, inlinesPlainText), " | ");
                     if (strLen(strTrim(rLine)) > 0) { linesRev <- Cons(rLine, @linesRev) }
                 },
                 Nil -> (),
@@ -161,7 +162,7 @@ pub def walkBlocks(blocks: List Block, visit: Block -> Void): Void = {
 
 /// Bottom-up structural transformation over a list of `Inline` nodes.
 pub def mapInlines(inlines: List Inline, f: Inline -> Inline): List Inline =
-    listMap(inlines, (node: Inline) -> {
+    map(inlines, (node: Inline) -> {
         let mapped = match node {
             Emphasis(xs) -> Emphasis(mapInlines(xs, f)),
             Strong(xs) -> Strong(mapInlines(xs, f)),
@@ -174,7 +175,7 @@ pub def mapInlines(inlines: List Inline, f: Inline -> Inline): List Inline =
 
 /// Bottom-up structural transformation over a list of `Block` nodes.
 pub def mapBlocks(blocks: List Block, f: Block -> Block): List Block =
-    listMap(blocks, (blk: Block) -> {
+    map(blocks, (blk: Block) -> {
         let mapped = match blk {
             Quote(inner) -> Quote(mapBlocks(inner, f)),
             Callout { kind, title, blocks: inner } ->
@@ -183,7 +184,7 @@ pub def mapBlocks(blocks: List Block, f: Block -> Block): List Block =
                 ListBlock {
                     ordered: ordered,
                     start: start,
-                    items: listMap(items, (it: ListItem) -> ListItem {
+                    items: map(items, (it: ListItem) -> ListItem {
                         checked: it.checked,
                         blocks: mapBlocks(it.blocks, f),
                     }),
