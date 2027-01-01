@@ -31,12 +31,13 @@ pub verified def isEscapablePunct(b: Int): Bool =
 pub def asciiLower(s: String): String = {
   let n = strLen(s);
   let b = bytesNew();
-  let i = cell 0;
-  while (@i < n) {
-    let ch = strByteAt(s, @i);
-    let out = if (ch >= 65 && ch <= 90) ch + 32 else ch;
-    let _ = bytesPushByte(b, out);
-    i <- @i + 1
+  for (i = 0) {
+    if (i < n) {
+      let ch = strByteAt(s, i);
+      let out = if (ch >= 65 && ch <= 90) ch + 32 else ch;
+      let _ = bytesPushByte(b, out);
+      continue(i + 1)
+    } else ()
   };
   bytesToString(b)
 }
@@ -45,12 +46,13 @@ pub def asciiLower(s: String): String = {
 pub def asciiUpper(s: String): String = {
   let n = strLen(s);
   let b = bytesNew();
-  let i = cell 0;
-  while (@i < n) {
-    let ch = strByteAt(s, @i);
-    let out = if (ch >= 97 && ch <= 122) ch - 32 else ch;
-    let _ = bytesPushByte(b, out);
-    i <- @i + 1
+  for (i = 0) {
+    if (i < n) {
+      let ch = strByteAt(s, i);
+      let out = if (ch >= 97 && ch <= 122) ch - 32 else ch;
+      let _ = bytesPushByte(b, out);
+      continue(i + 1)
+    } else ()
   };
   bytesToString(b)
 }
@@ -72,31 +74,30 @@ pub verified def leadingIndent(s: String): (Int, Int)
   }
 = {
   let n = strLen(s);
-  let i = cell 0;
-  let cols = cell 0;
-  while (@i < n && isSpaceOrTab(strByteAt(s, @i)))
-    invariant 0 <= @i && @i <= n && 0 <= @cols && @cols <= 1073741824
-    decreases n - @i
+  for (i = 0, cols = 0)
+    invariant 0 <= i && i <= n && 0 <= cols && cols <= 1073741824
+    decreases n - i
   {
-    if (@cols < 1073741820) {
-      if (strByteAt(s, @i) == 9) { cols <- @cols + 4 } else { cols <- @cols + 1 }
-    };
-    i <- @i + 1
-  };
-  (@cols, @i)
+    if (i < n && isSpaceOrTab(strByteAt(s, i))) {
+      let nextCols = if (cols < 1073741820) {
+        if (strByteAt(s, i) == 9) cols + 4 else cols + 1
+      } else cols;
+      continue(i + 1, nextCols)
+    } else (cols, i)
+  }
 }
 
 /// Strip up to `targetCols` columns of leading indentation.
 pub def stripIndentCols(s: String, targetCols: Int): String = {
   let n = strLen(s);
-  let i = cell 0;
-  let cols = cell 0;
-  while (@i < n && @cols < targetCols && isSpaceOrTab(strByteAt(s, @i))) {
-    let step = if (strByteAt(s, @i) == 9) 4 else 1;
-    cols <- @cols + step;
-    i <- @i + 1
-  };
-  strSlice(s, @i, n)
+  let start =
+    for (i = 0, cols = 0) {
+      if (i < n && cols < targetCols && isSpaceOrTab(strByteAt(s, i))) {
+        let step = if (strByteAt(s, i) == 9) 4 else 1;
+        continue(i + 1, cols + step)
+      } else i
+    };
+  strSlice(s, start, n)
 }
 
 /// Check for UTF-8 U+3000 ideographic space (`0xE3 0x80 0x80`) at `pos`.
@@ -121,16 +122,14 @@ pub verified def spaceSepLenAt(s: String, n: Int, pos: Int): Int
 /// Return `true` when every byte of `s` is ASCII space (`0x20`).
 pub verified def isAllSpaces(s: String): Bool = {
   let n = strLen(s);
-  let i = cell 0;
-  let all = cell true;
-  while (@i < n && @all)
-    invariant 0 <= @i && @i <= n
-    decreases n - @i
+  for (i = 0)
+    invariant 0 <= i && i <= n
+    decreases n - i
   {
-    if (strByteAt(s, @i) != 32) { all <- false };
-    i <- @i + 1
-  };
-  @all
+    if (i < n) {
+      if (strByteAt(s, i) != 32) false else continue(i + 1)
+    } else true
+  }
 }
 
 /// Skip an inline backtick code span starting at `pos`, returning the byte index immediately after
@@ -139,42 +138,36 @@ pub verified def skipBacktickRun(raw: String, n: Int, pos: Int): Int
   requires 0 <= pos && pos < n && n <= strLen(raw)
   ensures r -> pos < r && r <= n
 = {
-  let openEnd = cell (pos + 1);
-  while (@openEnd < n && strByteAt(raw, @openEnd) == 96)
-    invariant pos < @openEnd && @openEnd <= n
-    decreases n - @openEnd
+  let openEnd =
+    for (oe = pos + 1)
+    invariant pos < oe && oe <= n
+    decreases n - oe
   {
-    openEnd <- @openEnd + 1
+    if (oe < n && strByteAt(raw, oe) == 96) continue(oe + 1) else oe
   };
-  let tlen = @openEnd - pos;
-  let k = cell @openEnd;
-  let tclose = cell (-1);
-  while (@k < n && @tclose < 0)
-    invariant @openEnd <= @k && @k <= n && (@tclose < 0 || (@openEnd < @tclose && @tclose <= n))
-    decreases n - @k
+  let tlen = openEnd - pos;
+  for (k = openEnd)
+    invariant openEnd <= k && k <= n
+    decreases n - k
   {
-    let kb = strByteAt(raw, @k);
-    if (kb == 10) {
-      k <- n
-    } else if (kb == 96) {
-      let re = cell (@k + 1);
-      while (@re < n && strByteAt(raw, @re) == 96)
-        invariant @k < @re && @re <= n
-        decreases n - @re
-      {
-        re <- @re + 1
-      };
-      if (@re - @k == tlen) {
-        tclose <- @re;
-        k <- n
+    if (k < n) {
+      let kb = strByteAt(raw, k);
+      if (kb == 10) {
+        openEnd
+      } else if (kb == 96) {
+        let re =
+          for (r = k + 1)
+          invariant k < r && r <= n
+          decreases n - r
+        {
+          if (r < n && strByteAt(raw, r) == 96) continue(r + 1) else r
+        };
+        if (re - k == tlen) re else continue(re)
       } else {
-        k <- @re
+        continue(k + 1)
       }
-    } else {
-      k <- @k + 1
-    }
-  };
-  if (@tclose > 0) @tclose else @openEnd
+    } else openEnd
+  }
 }
 
 /// Return `true` if `url` does not start with an unsafe executable scheme (`javascript:`, `vbscript:`, `data:`).

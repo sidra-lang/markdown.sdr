@@ -32,11 +32,13 @@ def stripTrailingHeadingHashes(s: String): String = {
   let n = strLen(t);
   if (n == 0) ""
   else {
-    let end = cell n;
-    while (@end > 0 && strByteAt(t, @end - 1) == 35) { end <- @end - 1 };
-    if (@end == n) t
-    else if (@end == 0) ""
-    else if (isSpaceOrTab(strByteAt(t, @end - 1))) strTrim(strSlice(t, 0, @end))
+    let end =
+      for (e = n) {
+        if (e > 0 && strByteAt(t, e - 1) == 35) continue(e - 1) else e
+      };
+    if (end == n) t
+    else if (end == 0) ""
+    else if (isSpaceOrTab(strByteAt(t, end - 1))) strTrim(strSlice(t, 0, end))
     else t
   }
 }
@@ -46,15 +48,15 @@ def parseAtxHeading(line: String): Option (Int, String) = {
   if (ind > 3) None
   else {
     let n = strLen(line);
-    let hashes = cell 0;
-    while (pos + @hashes < n && @hashes < 7 && strByteAt(line, pos + @hashes) == 35) {
-      hashes <- @hashes + 1
-    };
-    if (@hashes >= 1 && @hashes <= 6 && pos + @hashes < n) {
-      let sepLen = spaceSepLenAt(line, n, pos + @hashes);
+    let hashes =
+      for (h = 0) {
+        if (pos + h < n && h < 7 && strByteAt(line, pos + h) == 35) continue(h + 1) else h
+      };
+    if (hashes >= 1 && hashes <= 6 && pos + hashes < n) {
+      let sepLen = spaceSepLenAt(line, n, pos + hashes);
       if (sepLen > 0) {
-        let title = stripTrailingHeadingHashes(strSlice(line, pos + @hashes + sepLen, n));
-        if (strLen(title) > 0) Some((@hashes, title)) else None
+        let title = stripTrailingHeadingHashes(strSlice(line, pos + hashes + sepLen, n));
+        if (strLen(title) > 0) Some((hashes, title)) else None
       } else {
         None
       }
@@ -75,16 +77,14 @@ def isHorizontalRuleLine(line: String): Bool = {
       let marker = strByteAt(t, 0);
       if (marker != 45 && marker != 42 && marker != 95) false
       else {
-        let i = cell 0;
-        let count = cell 0;
-        let ok = cell true;
-        while (@i < n && @ok) {
-          let b = strByteAt(t, @i);
-          if (b == marker) { count <- @count + 1 }
-          else if (!isSpaceOrTab(b)) { ok <- false };
-          i <- @i + 1
-        };
-        @ok && @count >= 3
+        for (i = 0, count = 0) {
+          if (i < n) {
+            let b = strByteAt(t, i);
+            if (b == marker) continue(i + 1, count + 1)
+            else if (!isSpaceOrTab(b)) false
+            else continue(i + 1, count)
+          } else count >= 3
+        }
       }
     }
   }
@@ -102,19 +102,23 @@ def parseFenceOpen(line: String): Option (Int, Int, String, String) = {
       let ch = strByteAt(line, pos);
       if (ch != 96 && ch != 126) None
       else {
-        let k = cell pos;
-        while (@k < n && strByteAt(line, @k) == ch) { k <- @k + 1 };
-        let flen = @k - pos;
+        let kEnd =
+          for (k = pos) {
+            if (k < n && strByteAt(line, k) == ch) continue(k + 1) else k
+          };
+        let flen = kEnd - pos;
         if (flen < 3) None
         else {
-          let info = strTrim(strSlice(line, @k, n));
+          let info = strTrim(strSlice(line, kEnd, n));
           // Backtick fence info string cannot contain backticks (CommonMark)
           if (ch == 96 && strContains(info, "`")) None
           else {
             let inLen = strLen(info);
-            let sp = cell 0;
-            while (@sp < inLen && !isSpaceOrTab(strByteAt(info, @sp))) { sp <- @sp + 1 };
-            let lang = strSlice(info, 0, @sp);
+            let sp =
+              for (s = 0) {
+                if (s < inLen && !isSpaceOrTab(strByteAt(info, s))) continue(s + 1) else s
+              };
+            let lang = strSlice(info, 0, sp);
             Some((ch, flen, info, lang))
           }
         }
@@ -128,18 +132,18 @@ def isFenceClose(line: String, fenceChar: Int, minLen: Int): Bool = {
   if (ind > 3) false
   else {
     let n = strLen(line);
-    let k = cell pos;
-    while (@k < n && strByteAt(line, @k) == fenceChar) { k <- @k + 1 };
-    let flen = @k - pos;
-    if (flen < minLen) false
-    else {
-      let ok = cell true;
-      while (@k < n && @ok) {
-        if (!isSpaceOrTab(strByteAt(line, @k))) { ok <- false };
-        k <- @k + 1
+    let kEnd =
+      for (k = pos) {
+        if (k < n && strByteAt(line, k) == fenceChar) continue(k + 1) else k
       };
-      @ok
-    }
+    let flen = kEnd - pos;
+    if (flen < minLen) false
+    else
+      for (k = kEnd) {
+        if (k < n) {
+          if (!isSpaceOrTab(strByteAt(line, k))) false else continue(k + 1)
+        } else true
+      }
   }
 }
 
@@ -159,11 +163,13 @@ def parseCalloutHeader(firstLine: String): Option (CalloutKind, String) = {
   let t = strTrim(firstLine);
   let n = strLen(t);
   if (n >= 4 && strByteAt(t, 0) == 91 && strByteAt(t, 1) == 33) {
-    let rb = cell 2;
-    while (@rb < n && strByteAt(t, @rb) != 93) { rb <- @rb + 1 };
-    if (@rb < n && @rb > 2) {
-      let tag = asciiUpper(strSlice(t, 2, @rb));
-      let customTitle = strTrim(strSlice(t, @rb + 1, n));
+    let rb =
+      for (r = 2) {
+        if (r < n && strByteAt(t, r) != 93) continue(r + 1) else r
+      };
+    if (rb < n && rb > 2) {
+      let tag = asciiUpper(strSlice(t, 2, rb));
+      let customTitle = strTrim(strSlice(t, rb + 1, n));
       let mk = (kind: CalloutKind) ->
         Some((kind, if (strLen(customTitle) > 0) customTitle else calloutDefaultTitle(kind)));
       if (tag == "NOTE") mk(CalloutNote)
@@ -243,20 +249,20 @@ def parseListMarker(line: String, enableTaskLists: Bool): Option ListMarker = {
         }
       }
     } else if (isAsciiDigit(b)) {
-      let k = cell pos;
-      let num = cell 0;
-      while (@k < n && @k - pos < 9 && isAsciiDigit(strByteAt(line, @k))) {
-        num <- @num * 10 + (strByteAt(line, @k) - 48);
-        k <- @k + 1
-      };
-      let digits = @k - pos;
-      if (digits > 0 && @k < n && (strByteAt(line, @k) == 46 || strByteAt(line, @k) == 41)) {
-        let afterDelim = @k + 1;
+      let (kEnd, num) =
+        for (k = pos, acc = 0) {
+          if (k < n && k - pos < 9 && isAsciiDigit(strByteAt(line, k))) {
+            continue(k + 1, acc * 10 + (strByteAt(line, k) - 48))
+          } else (k, acc)
+        };
+      let digits = kEnd - pos;
+      if (digits > 0 && kEnd < n && (strByteAt(line, kEnd) == 46 || strByteAt(line, kEnd) == 41)) {
+        let afterDelim = kEnd + 1;
         if (afterDelim == n) {
           Some(ListMarker {
             indent: ind,
             ordered: true,
-            startNum: @num,
+            startNum: num,
             contentCol: ind + digits + 2,
             checked: None,
             rest: "",
@@ -269,7 +275,7 @@ def parseListMarker(line: String, enableTaskLists: Bool): Option ListMarker = {
             Some(ListMarker {
               indent: ind,
               ordered: true,
-              startNum: @num,
+              startNum: num,
               contentCol: ind + digits + 2,
               checked: chk,
               rest: itemRest,
@@ -293,44 +299,38 @@ def splitTableCells(line: String): List String = {
   let n = strLen(t);
   let lo = if (n > 0 && strByteAt(t, 0) == 124) 1 else 0;
   let hi = if (n > lo && strByteAt(t, n - 1) == 124 && !(n - 2 >= lo && strByteAt(t, n - 2) == 92)) n - 1 else n;
-  let cellsRev: Cell (List String) = cell Nil;
-  let buf = cell bytesNew();
-  let i = cell lo;
-  let inCode = cell false;
-  while (@i < hi) {
-    let b = strByteAt(t, @i);
-    if (b == 92 && @i + 1 < hi && strByteAt(t, @i + 1) == 124) {
-      let _ = bytesPushByte(@buf, 124);
-      i <- @i + 2
-    } else if (b == 96) {
-      inCode <- !(@inCode);
-      let _ = bytesPushByte(@buf, b);
-      i <- @i + 1
-    } else if (!(@inCode) && b == 124) {
-      cellsRev <- Cons(strTrim(bytesToString(@buf)), @cellsRev);
-      buf <- bytesNew();
-      i <- @i + 1
-    } else {
-      let _ = bytesPushByte(@buf, b);
-      i <- @i + 1
-    }
-  };
-  cellsRev <- Cons(strTrim(bytesToString(@buf)), @cellsRev);
-  listRev(@cellsRev)
+  let (cellsRev, finalBuf) =
+    for (i = lo, inCode = false, cRev: List String = Nil, buf = bytesNew()) {
+      if (i < hi) {
+        let b = strByteAt(t, i);
+        if (b == 92 && i + 1 < hi && strByteAt(t, i + 1) == 124) {
+          let _ = bytesPushByte(buf, 124);
+          continue(i + 2, inCode, cRev, buf)
+        } else if (b == 96) {
+          let _ = bytesPushByte(buf, b);
+          continue(i + 1, !inCode, cRev, buf)
+        } else if (!inCode && b == 124) {
+          continue(i + 1, inCode, Cons(strTrim(bytesToString(buf)), cRev), bytesNew())
+        } else {
+          let _ = bytesPushByte(buf, b);
+          continue(i + 1, inCode, cRev, buf)
+        }
+      } else (cRev, buf)
+    };
+  listRev(Cons(strTrim(bytesToString(finalBuf)), cellsRev))
 }
 
 def hasUnescapedPipe(line: String): Bool = {
   let t = strTrim(line);
   let n = strLen(t);
-  let i = cell 0;
-  let found = cell false;
-  while (@i < n && !(@found)) {
-    let b = strByteAt(t, @i);
-    if (b == 92 && @i + 1 < n) { i <- @i + 2 }
-    else if (b == 124) { found <- true }
-    else { i <- @i + 1 }
-  };
-  @found
+  for (i = 0) {
+    if (i < n) {
+      let b = strByteAt(t, i);
+      if (b == 92 && i + 1 < n) continue(i + 2)
+      else if (b == 124) true
+      else continue(i + 1)
+    } else false
+  }
 }
 
 /// Parse GFM table separator row (e.g. `| :--- | :---: | ---: |` or `---|---`) into column alignments.
@@ -343,43 +343,39 @@ def parseTableSepAligns(line: String): Option (List Align) = {
     if (len(rawCells) == 0) {
       None
     } else {
-      let alignsRev: Cell (List Align) = cell Nil;
-      let cur = cell rawCells;
-      let ok = cell true;
-      while (match @cur { Nil -> false, _ -> @ok }) {
-        match @cur {
+      for (cur = rawCells, alignsRev: List Align = Nil) {
+        match cur {
+          Nil -> Some(listRev(alignsRev)),
           Cons(c, r) -> {
-            cur <- r;
             let ct = strTrim(c);
             let cn = strLen(ct);
             if (cn == 0) {
-              ok <- false
+              None
             } else {
               let leftColon = strByteAt(ct, 0) == 58;
               let rightColon = strByteAt(ct, cn - 1) == 58;
               let dStart = if (leftColon) 1 else 0;
               let dEnd = if (rightColon) cn - 1 else cn;
               if (dEnd <= dStart) {
-                ok <- false
+                None
               } else {
-                let k = cell dStart;
-                while (@k < dEnd && @ok) {
-                  if (strByteAt(ct, @k) != 45) { ok <- false };
-                  k <- @k + 1
-                };
-                if (@ok) {
+                let allDash =
+                  for (k = dStart) {
+                    if (k < dEnd) {
+                      if (strByteAt(ct, k) != 45) false else continue(k + 1)
+                    } else true
+                  };
+                if (allDash) {
                   let al = if (leftColon && rightColon) AlignCenter
                     else if (rightColon) AlignRight
                     else AlignLeft;
-                  alignsRev <- Cons(al, @alignsRev)
-                }
+                  continue(r, Cons(al, alignsRev))
+                } else None
               }
             }
           },
-          Nil -> (),
         }
-      };
-      if (@ok) Some(listRev(@alignsRev)) else None
+      }
     }
   }
 }
@@ -392,13 +388,11 @@ def isBlockInterrupt(line: String, enableTaskLists: Bool): Bool =
   || match parseListMarker(line, enableTaskLists) { Some(_) -> true, None -> false }
 
 def isEscapedAt(s: String, pos: Int): Bool = {
-  let k = cell (pos - 1);
-  let bs = cell 0;
-  while (@k >= 0 && strByteAt(s, @k) == 92) {
-    bs <- @bs + 1;
-    k <- @k - 1
-  };
-  (@bs % 2) == 1
+  let bs =
+    for (k = pos - 1, cnt = 0) {
+      if (k >= 0 && strByteAt(s, k) == 92) continue(k - 1, cnt + 1) else cnt
+    };
+  (bs % 2) == 1
 }
 
 /// Detect a standalone single-line display math line (`$$...$$`) with no surrounding non-whitespace text.
@@ -412,19 +406,16 @@ def parseStandaloneMathLine(line: String): Option String = {
   else if (strByteAt(t, n - 2) != 36 || strByteAt(t, n - 1) != 36) None
   else if (isEscapedAt(t, n - 2)) None
   else {
-    let j = cell 2;
-    let hasInner = cell false;
-    while (@j + 1 < n - 2 && !(@hasInner)) {
-      let b = strByteAt(t, @j);
-      if (b == 92 && @j + 1 < n - 2) {
-        j <- @j + 2
-      } else if (b == 36 && strByteAt(t, @j + 1) == 36) {
-        hasInner <- true
-      } else {
-        j <- @j + 1
-      }
-    };
-    if (@hasInner) None
+    let hasInner =
+      for (j = 2) {
+        if (j + 1 < n - 2) {
+          let b = strByteAt(t, j);
+          if (b == 92 && j + 1 < n - 2) continue(j + 2)
+          else if (b == 36 && strByteAt(t, j + 1) == 36) true
+          else continue(j + 1)
+        } else false
+      };
+    if (hasInner) None
     else {
       let expr = strTrim(strSlice(t, 2, n - 2));
       if (strLen(expr) > 0) Some(expr) else None
@@ -450,93 +441,81 @@ def parseLines(lines: List String, opts: Options, depth: Int): List Block = {
     proseBuf <- Nil
   };
 
-  let cur = cell lines;
-  while (match @cur { Nil -> false, _ -> true }) {
-    match @cur {
+  for (cur = lines) {
+    match cur {
       Nil -> (),
       Cons(line, rest) -> {
         if (isBlankLine(line)) {
           flushProse();
-          cur <- rest
+          continue(rest)
         } else if (opts.displayMath && strTrim(line) == "$$") {
           flushProse();
-          let mathLines: Cell (List String) = cell Nil;
-          let mCur = cell rest;
-          let closed = cell false;
-          while (match @mCur { Nil -> false, _ -> !(@closed) }) {
-            match @mCur {
-              Cons(ml, mr) -> {
-                mCur <- mr;
-                if (strTrim(ml) == "$$") { closed <- true }
-                else { mathLines <- Cons(ml, @mathLines) }
-              },
-              Nil -> (),
-            }
-          };
-          if (@closed) {
-            let expr = strTrim(strJoin(listRev(@mathLines), "\n"));
+          let (closed, mathLines, afterMath) =
+            for (mCur = rest, mLines: List String = Nil) {
+              match mCur {
+                Cons(ml, mr) ->
+                  if (strTrim(ml) == "$$") (true, mLines, mr)
+                  else continue(mr, Cons(ml, mLines)),
+                Nil -> (false, mLines, Nil),
+              }
+            };
+          if (closed) {
+            let expr = strTrim(strJoin(listRev(mathLines), "\n"));
             if (strLen(expr) > 0) {
               rev <- Cons(Custom { kind: "math", payload: expr }, @rev)
             };
-            cur <- @mCur
+            continue(afterMath)
           } else {
             proseBuf <- Cons(line, @proseBuf);
-            cur <- rest
+            continue(rest)
           }
         } else match (if (opts.displayMath) parseStandaloneMathLine(line) else None) {
           Some(expr) -> {
             flushProse();
             rev <- Cons(Custom { kind: "math", payload: expr }, @rev);
-            cur <- rest
+            continue(rest)
           },
           None -> {
             match parseFenceOpen(line) {
               Some((fChar, fLen, info, lang)) -> {
                 flushProse();
-                let codeLines: Cell (List String) = cell Nil;
-                let fCur = cell rest;
-                let closed = cell false;
-                while (match @fCur { Nil -> false, _ -> !(@closed) }) {
-                  match @fCur {
-                    Cons(fl, fr) -> {
-                      fCur <- fr;
-                      if (isFenceClose(fl, fChar, fLen)) { closed <- true }
-                      else { codeLines <- Cons(fl, @codeLines) }
-                    },
-                    Nil -> (),
-                  }
-                };
-                let body = strJoin(listRev(@codeLines), "\n");
+                let (codeLines, afterFence) =
+                  for (fCur = rest, cLines: List String = Nil) {
+                    match fCur {
+                      Cons(fl, fr) ->
+                        if (isFenceClose(fl, fChar, fLen)) (cLines, fr)
+                        else continue(fr, Cons(fl, cLines)),
+                      Nil -> (cLines, Nil),
+                    }
+                  };
+                let body = strJoin(listRev(codeLines), "\n");
                 rev <- Cons(makeCodeOrCustomBlock(info, lang, body, opts), @rev);
-                cur <- @fCur
+                continue(afterFence)
               },
               None -> match parseAtxHeading(line) {
                 Some((lvl, title)) -> {
                   flushProse();
                   rev <- Cons(Heading { level: lvl, inlines: parseInlineWith(title, opts) }, @rev);
-                  cur <- rest
+                  continue(rest)
                 },
                 None -> if (isHorizontalRuleLine(line)) {
                   flushProse();
                   rev <- Cons(Rule, @rev);
-                  cur <- rest
+                  continue(rest)
                 } else match stripQuoteLine(line) {
                   Some(firstQ) -> {
                     flushProse();
-                    let qLines: Cell (List String) = cell [firstQ];
-                    let qCur = cell rest;
-                    while (match @qCur {
-                      Cons(ql, qr) -> match stripQuoteLine(ql) {
-                        Some(stripped) -> {
-                          qLines <- Cons(stripped, @qLines);
-                          qCur <- qr;
-                          true
-                        },
-                        None -> false,
-                      },
-                      Nil -> false,
-                    }) { () };
-                    let orderedQ = listRev(@qLines);
+                    let (qLines, afterQuote) =
+                      for (qCur = rest, qAcc: List String = [firstQ]) {
+                        match qCur {
+                          Cons(ql, qr) -> match stripQuoteLine(ql) {
+                            Some(stripped) -> continue(qr, Cons(stripped, qAcc)),
+                            None -> (qAcc, qCur),
+                          },
+                          Nil -> (qAcc, Nil),
+                        }
+                      };
+                    let orderedQ = listRev(qLines);
                     if (depth < maxD) {
                       match orderedQ {
                         Cons(qHead, qTail) ->
@@ -563,7 +542,7 @@ def parseLines(lines: List String, opts: Options, depth: Int): List Block = {
                         rev <- Cons(Quote([Paragraph(parseInlineWith(fallback, opts))]), @rev)
                       }
                     };
-                    cur <- @qCur
+                    continue(afterQuote)
                   },
                   None -> match parseListMarker(line, opts.taskLists) {
                     Some(firstM) if (depth < maxD) -> {
@@ -571,84 +550,71 @@ def parseLines(lines: List String, opts: Options, depth: Int): List Block = {
                       let baseIndent = firstM.indent;
                       let baseOrdered = firstM.ordered;
                       let baseStart = firstM.startNum;
-                      let itemsRev: Cell (List ListItem) = cell Nil;
-                      let lCur = cell Cons(line, rest);
-                      let moreItems = cell true;
-                      while (@moreItems) {
-                        match @lCur {
-                          Cons(curLine, curRest) -> match parseListMarker(curLine, opts.taskLists) {
-                            Some(m) if (m.indent >= baseIndent && m.indent <= baseIndent + 1 && m.ordered == baseOrdered) -> {
-                              let itemLinesRev: Cell (List String) = cell [m.rest];
-                              let childStrip = cell (-1);
-                              let pendingBlanks = cell 0;
-                              let inFence = cell false;
-                              let fChar = cell 0;
-                              let fLen = cell 0;
-                              let iCur = cell curRest;
-                              let cont = cell true;
-                              while (@cont) {
-                                match @iCur {
-                                  Nil -> cont <- false,
-                                  Cons(nl, nr) -> {
-                                    if (isBlankLine(nl)) {
-                                      if (@inFence) {
-                                        itemLinesRev <- Cons("", @itemLinesRev)
-                                      } else {
-                                        pendingBlanks <- @pendingBlanks + 1
-                                      };
-                                      iCur <- nr
-                                    } else {
-                                      let (nInd, _) = leadingIndent(nl);
-                                      if (@inFence) {
-                                        let stripC = if (@childStrip > 0) @childStrip else m.contentCol;
-                                        let stripped = stripIndentCols(nl, stripC);
-                                        itemLinesRev <- Cons(stripped, @itemLinesRev);
-                                        if (isFenceClose(stripped, @fChar, @fLen)) { inFence <- false };
-                                        iCur <- nr
-                                      } else if (nInd >= baseIndent + 2) {
-                                        if (@childStrip < 0) {
-                                          childStrip <- if (nInd < m.contentCol) nInd else m.contentCol
-                                        };
-                                        if (@pendingBlanks > 0) {
-                                          itemLinesRev <- Cons("", @itemLinesRev);
-                                          pendingBlanks <- 0
-                                        };
-                                        let stripped = stripIndentCols(nl, @childStrip);
-                                        match parseFenceOpen(stripped) {
-                                          Some((fc, fl, _, _)) -> {
-                                            inFence <- true;
-                                            fChar <- fc;
-                                            fLen <- fl
-                                          },
-                                          None -> (),
-                                        };
-                                        itemLinesRev <- Cons(stripped, @itemLinesRev);
-                                        iCur <- nr
-                                      } else if (@pendingBlanks == 0 && !isBlockInterrupt(nl, opts.taskLists)) {
-                                        itemLinesRev <- Cons(strTrim(nl), @itemLinesRev);
-                                        iCur <- nr
-                                      } else {
-                                        cont <- false
-                                      }
+                      let (itemsRev, afterList) =
+                        for (lCur = Cons(line, rest), iRev: List ListItem = Nil) {
+                          match lCur {
+                            Cons(curLine, curRest) -> match parseListMarker(curLine, opts.taskLists) {
+                              Some(m) if (m.indent >= baseIndent && m.indent <= baseIndent + 1 && m.ordered == baseOrdered) -> {
+                                let (itemLinesRev, nextLCur) =
+                                  for (
+                                    iCur = curRest,
+                                    ilRev: List String = [m.rest],
+                                    childStrip = -1,
+                                    pendingBlanks = 0,
+                                    inFence = false,
+                                    fChar = 0,
+                                    fLen = 0
+                                  ) {
+                                    match iCur {
+                                      Nil -> (ilRev, Nil),
+                                      Cons(nl, nr) -> {
+                                        if (isBlankLine(nl)) {
+                                          if (inFence) {
+                                            continue(nr, Cons("", ilRev), childStrip, pendingBlanks, inFence, fChar, fLen)
+                                          } else {
+                                            continue(nr, ilRev, childStrip, pendingBlanks + 1, inFence, fChar, fLen)
+                                          }
+                                        } else {
+                                          let (nInd, _) = leadingIndent(nl);
+                                          if (inFence) {
+                                            let stripC = if (childStrip > 0) childStrip else m.contentCol;
+                                            let stripped = stripIndentCols(nl, stripC);
+                                            let nextInFence = !isFenceClose(stripped, fChar, fLen);
+                                            continue(nr, Cons(stripped, ilRev), childStrip, pendingBlanks, nextInFence, fChar, fLen)
+                                          } else if (nInd >= baseIndent + 2) {
+                                            let nextChildStrip = if (childStrip < 0) {
+                                              if (nInd < m.contentCol) nInd else m.contentCol
+                                            } else childStrip;
+                                            let withBlank = if (pendingBlanks > 0) Cons("", ilRev) else ilRev;
+                                            let stripped = stripIndentCols(nl, nextChildStrip);
+                                            let (nextInFence, nextFc, nextFl) = match parseFenceOpen(stripped) {
+                                              Some((fc, fl, _, _)) -> (true, fc, fl),
+                                              None -> (false, fChar, fLen),
+                                            };
+                                            continue(nr, Cons(stripped, withBlank), nextChildStrip, 0, nextInFence, nextFc, nextFl)
+                                          } else if (pendingBlanks == 0 && !isBlockInterrupt(nl, opts.taskLists)) {
+                                            continue(nr, Cons(strTrim(nl), ilRev), childStrip, pendingBlanks, inFence, fChar, fLen)
+                                          } else {
+                                            (ilRev, iCur)
+                                          }
+                                        }
+                                      },
                                     }
-                                  },
-                                }
-                              };
-                              let itemBlocks = parseLines(listRev(@itemLinesRev), opts, depth + 1);
-                              itemsRev <- Cons(ListItem { checked: m.checked, blocks: itemBlocks }, @itemsRev);
-                              lCur <- @iCur
+                                  };
+                                let itemBlocks = parseLines(listRev(itemLinesRev), opts, depth + 1);
+                                continue(nextLCur, Cons(ListItem { checked: m.checked, blocks: itemBlocks }, iRev))
+                              },
+                              _ -> (iRev, lCur),
                             },
-                            _ -> moreItems <- false,
-                          },
-                          Nil -> moreItems <- false,
-                        }
-                      };
+                            Nil -> (iRev, Nil),
+                          }
+                        };
                       rev <- Cons(ListBlock {
                         ordered: baseOrdered,
                         start: baseStart,
-                        items: listRev(@itemsRev),
+                        items: listRev(itemsRev),
                       }, @rev);
-                      cur <- @lCur
+                      continue(afterList)
                     },
                     _ -> if (opts.tables && hasUnescapedPipe(line)) {
                       match rest {
@@ -657,41 +623,40 @@ def parseLines(lines: List String, opts: Options, depth: Int): List Block = {
                             flushProse();
                             let rawHeaders = splitTableCells(line);
                             let headers = map(rawHeaders, (h: String) -> parseInlineWith(h, opts));
-                            let rowsRev: Cell (List (List (List markdown.ast.Inline))) = cell Nil;
-                            let rCur = cell afterSep;
-                            while (match @rCur {
-                              Cons(rl, rr) ->
-                                if (!isBlankLine(rl) && hasUnescapedPipe(rl) && !isBlockInterrupt(rl, opts.taskLists)) {
-                                  let rawCells = splitTableCells(rl);
-                                  let parsedRow = map(rawCells, (c: String) -> parseInlineWith(c, opts));
-                                  rowsRev <- Cons(parsedRow, @rowsRev);
-                                  rCur <- rr;
-                                  true
-                                } else {
-                                  false
-                                },
-                              Nil -> false,
-                            }) { () };
+                            let (rowsRev, afterTable) =
+                              for (rCur = afterSep, tRev: List (List (List markdown.ast.Inline)) = Nil) {
+                                match rCur {
+                                  Cons(rl, rr) ->
+                                    if (!isBlankLine(rl) && hasUnescapedPipe(rl) && !isBlockInterrupt(rl, opts.taskLists)) {
+                                      let rawCells = splitTableCells(rl);
+                                      let parsedRow = map(rawCells, (c: String) -> parseInlineWith(c, opts));
+                                      continue(rr, Cons(parsedRow, tRev))
+                                    } else {
+                                      (tRev, rCur)
+                                    },
+                                  Nil -> (tRev, Nil),
+                                }
+                              };
                             rev <- Cons(Table {
                               headers: headers,
                               aligns: aligns,
-                              rows: listRev(@rowsRev),
+                              rows: listRev(rowsRev),
                             }, @rev);
-                            cur <- @rCur
+                            continue(afterTable)
                           },
                           None -> {
                             proseBuf <- Cons(line, @proseBuf);
-                            cur <- rest
+                            continue(rest)
                           },
                         },
                         Nil -> {
                           proseBuf <- Cons(line, @proseBuf);
-                          cur <- rest
+                          continue(rest)
                         },
                       }
                     } else {
                       proseBuf <- Cons(line, @proseBuf);
-                      cur <- rest
+                      continue(rest)
                     },
                   },
                 },
