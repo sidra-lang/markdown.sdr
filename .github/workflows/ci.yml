@@ -67,6 +67,7 @@ jobs:
         env:
           MACOSX_DEPLOYMENT_TARGET: "14.0"
         run: |
+          sidra fmt --check
           sidra check
           sidra verify
           sidra doc markdown >/dev/null
